@@ -85,7 +85,7 @@ Even if data is not modified, an attacker recording network packets can re-trans
 Our defense strategy implements **Defense-in-Depth** across Application (L7) and Transport (L4) layers:
 
 ### 4.1 Application-Layer: End-to-End Cryptographic Signing (HMAC-SHA256)
-Implemented in [`internal/function/crypto.go`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/internal/function/crypto.go):
+Implemented in [`internal/function/crypto.go`](../internal/function/crypto.go):
 
 1. **Deterministic Canonical Formatting:**
    The signature is computed over both the timestamp string and the raw request body:
@@ -105,11 +105,11 @@ Implemented in [`internal/function/crypto.go`](file:///home/i/Desktop/Pedro/Univ
    ```
 
 4. **Integration in Microservices:**
-   - [`cmd/temperature/main.go`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/cmd/temperature/main.go): Signs telemetry when `HMAC_SECRET_KEY` is configured.
-   - [`cmd/ingestion/main.go`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/cmd/ingestion/main.go): Enforces verification when `ENABLE_HMAC_VERIFICATION=true`.
+   - [`cmd/temperature/main.go`](../cmd/temperature/main.go): Signs telemetry when `HMAC_SECRET_KEY` is configured.
+   - [`cmd/ingestion/main.go`](../cmd/ingestion/main.go): Enforces verification when `ENABLE_HMAC_VERIFICATION=true`.
 
 ### 4.2 Transport-Layer: TLS & Mutual TLS (mTLS)
-Automated by [`scripts/generate_certs.sh`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/scripts/generate_certs.sh):
+Automated by [`scripts/generate_certs.sh`](../scripts/generate_certs.sh):
 - **Root CA:** Generates self-signed 4096-bit Certificate Authority (`ca.crt`).
 - **Server Certificate:** Contains Subject Alternative Names (`DNS:ssle-ingestion.local`, `IP:127.0.0.1`, `IP:10.20.2.10`).
 - **Client Certificate:** Provides cryptographic identity for edge sensors.
@@ -125,7 +125,7 @@ When an adversary tampers with packets in transit:
    ```
    10.20.1.50 - - [11/Nov/2026:17:00:00 +0000] "POST /ingest HTTP/1.1" 401 98 "-" "SSLE-Attacker/1.0"
    ```
-3. Wazuh Manager evaluates custom detection rule [`100104`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/monitoring/wazuh/rules/local_rules.xml#L54-L63):
+3. Wazuh Manager evaluates custom detection rule [`100104`](../monitoring/wazuh/rules/local_rules.xml#L54-L63):
    ```xml
    <rule id="100104" level="11">
      <if_group>web|access_log</if_group>

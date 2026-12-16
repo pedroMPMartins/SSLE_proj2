@@ -168,7 +168,7 @@ Depending on the correlated root cause, the system executes an automated, target
 
 ## 3. Automated FCAPS Correlation Tooling
 
-The entire 5-stage workflow is implemented and executed by [`scripts/fcaps_event_correlator.py`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/scripts/fcaps_event_correlator.py):
+The entire 5-stage workflow is implemented and executed by [`scripts/fcaps_event_correlator.py`](../scripts/fcaps_event_correlator.py):
 
 ```bash
 # Execute FCAPS correlation on Ingestion service
@@ -219,10 +219,10 @@ The entire 5-stage workflow is implemented and executed by [`scripts/fcaps_event
 ## 4. Verification & Automated Test Integration
 
 The FCAPS correlation workflow is validated via automated integration tests:
-1. **Unit Test Coverage ([`tests/unit_and_integration_test.go`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/tests/unit_and_integration_test.go)):**
+1. **Unit Test Coverage ([`tests/unit_and_integration_test.go`](../tests/unit_and_integration_test.go)):**
    - Tests `LocateIncidentDetails()` mapping physical host and container environment.
    - Tests correlation of Prometheus metric deviations with structured access logs.
-2. **Automated CI Suite ([`test_runner.sh`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/test_runner.sh)):**
+2. **Automated CI Suite ([`test_runner.sh`](../test_runner.sh)):**
    - Step 5.1b: Rapid Incident Localization verification.
    - Step 6.10: Full FCAPS Event Correlator execution asserting 5-stage completion.
 EOF
