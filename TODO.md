@@ -1,0 +1,126 @@
+# SSLE Project 2 - TODO
+
+**Topic:** Attack Tolerance Mechanisms
+**Deadline:** December 31, 2026 (late-hour bank remaining from the 168 hours shared with Project 1)
+**Grading:** Report 50% | Demo video + repository 50% | Bonus: integration with Project 1 (up to +3)
+
+**Chosen faults:**
+1. **Distributed consensus - Byzantine Fault Tolerance (BFT)**: replicated storage that keeps a correct state even when one replica is malicious.
+2. **Diversification - Moving Target Defense (MTD)**: the internet-facing ingestion gateway periodically changes its endpoint, so attacker reconnaissance goes stale.
+
+
+## 0. Housekeeping
+
+- [ ] Confirm the two chosen faults (BFT + MTD) with the supervisor (vitorcunha@ua.pt).
+- [ ] Fix `readme.md`:
+  - [ ] Point the `report/` links to the new Project 2 report.
+- [ ] Rename leftover "Project 1" strings in scripts and banners (e.g. `run.sh`, `deploy.sh`, report build scripts).
+- [x] Regenerate the certificates with `scripts/generate_certs.sh` and check that `./build_binaries.sh`, `./test_runner.sh` and `./run.sh` still work from the new root.
+
+
+## 1. Design
+
+- [ ] Write the threat model for each fault: attacker capabilities, what is assumed trusted, and the fault threshold (`f`).
+- [ ] BFT design decisions:
+  - [ ] Choose the protocol. Simplified PBFT (pre-prepare / prepare / commit) is recommended. It needs `n = 3f + 1` replicas, so 4 replicas tolerate `f = 1`.
+  - [ ] Decide what the replicated state is: telemetry writes (`POST /store`) and reads for analytics.
+  - [ ] Decide how replicas authenticate each other: per-replica keys or mTLS, reusing `internal/function/crypto.go` and `scripts/generate_certs.sh`.
+  - [ ] Decide how clients accept a result: ingestion waits for `f + 1` matching replies, and analytics reads with a quorum.
+  - [ ] Handle leader (primary) failure: either a view change or a simplified primary rotation. Document whatever is left out.
+  - [ ] Decide what happens to the shared SQLite file: each replica gets its own database instead of the shared `DB_PATH`.
+- [ ] MTD design decisions:
+  - [ ] Choose what moves: port, IP/container, or both (port + container IP via Incus is recommended).
+  - [ ] Choose the rotation triggers:
+    - [ ] Proactive: a fixed or randomized interval.
+    - [ ] Reactive: a Prometheus or Wazuh alert. This is the Project 1 integration.
+  - [ ] Choose how legitimate clients follow the target: they rediscover the endpoint through the registry (FQSN), with re-resolution on failure.
+  - [ ] Define a grace period so in-flight requests on the old endpoint can finish (overlap window, then drain).
+  - [ ] Decide whether diversification also covers the build: randomized binary builds or alternating base images. This is optional and could be future work.
+
+
+## 2. Implementation - BFT replicated storage
+
+- [ ] Add a `cmd/storage_replica` service, or a BFT mode in `cmd/storage`, with:
+  - [ ] Its own local SQLite database per replica.
+  - [ ] Replica-to-replica messaging (pre-prepare / prepare / commit) with signed messages.
+  - [ ] Sequence numbers, request digests and a message log.
+  - [ ] Primary detection and view change (or a simplified version).
+  - [ ] Health and consensus metrics: current view, last committed sequence, and rejected messages.
+- [ ] Add a BFT client library in `internal/` used by ingestion (writes) and analytics (reads), which accepts a result after `f + 1` matching replies.
+- [ ] Register replicas in the registry with FQSN names (e.g. `...ssle-storage-r1.storage-replica`), so a misbehaving replica can be located quickly. This is a requirement carried over from Project 1.
+- [ ] Add a `byzantine` mode to `cmd/attacker` or the replica itself, covering:
+  - [ ] Tampering with stored values or replies.
+  - [ ] Equivocation: a malicious primary sends different orderings to different replicas.
+  - [ ] Silence or crash: the replica stops responding.
+  - [ ] Forged consensus messages.
+- [ ] Update `deploy.sh` and `cleanup.sh` to launch and remove 4 storage replica containers.
+- [ ] Unit and integration tests in `internal/` and `tests/`: commit with 1 faulty replica, failure to commit with `f + 1` faulty replicas, and rejection of forged signatures.
+
+
+## 3. Implementation - MTD on the ingestion gateway
+
+- [ ] Add an MTD controller (e.g. `cmd/mtd_controller`) that:
+  - [ ] Starts a new ingestion instance on a new port, container or IP.
+  - [ ] Registers the new endpoint in the registry and deregisters the old one after the grace period.
+  - [ ] Supports both proactive (timer) and reactive (alert webhook) triggers.
+  - [ ] Logs every rotation (old endpoint, new endpoint, trigger, timestamp) for Wazuh and Prometheus.
+- [ ] Update `cmd/temperature` (and any other client) to resolve ingestion through the registry and retry or re-resolve when the endpoint disappears.
+- [ ] Protect the registry against rogue updates. Only the MTD controller may move ingestion endpoints (authenticated register/deregister), so the registry cannot be used to redirect traffic. This links to Project 1's rogue-deregistration attack.
+- [ ] Integrate with Project 1:
+  - [ ] Add an Alertmanager or webhook receiver so that Prometheus alerts (e.g. a DDoS rate alert) trigger a rotation.
+  - [ ] Add a Wazuh active-response script (e.g. on rules 100105-100108) that triggers a rotation.
+- [ ] Add reconnaissance and attack modes to `cmd/attacker`: scan once, then keep attacking the stale endpoint, to show the attack loses its target.
+- [ ] Update `deploy.sh` and `cleanup.sh` for the controller and the rotating ingestion containers.
+- [ ] Tests: rotation keeps legitimate traffic flowing (no or minimal lost readings), the old endpoint is closed, and unauthenticated registry updates are rejected.
+
+
+## 4. Monitoring and integration (bonus)
+
+- [ ] Add the new metrics to `monitoring/prometheus.yml` (replica health, view changes, rotations, rotation latency).
+- [ ] Add alert rules in `monitoring/prometheus_alerts.yml`, e.g. replica divergence, view change storm, and an endpoint not rotated within its expected interval.
+- [ ] Add Wazuh decoders and rules for BFT events (forged message, faulty replica) and MTD events (rotation, scan of an old endpoint).
+- [ ] Extend `scripts/fcaps_event_correlator.py` to correlate the new events.
+- [ ] Make sure Project 1 defenses (rate limiting, HMAC, Shellshock filter, firewall-drop) still work on rotated ingestion instances and alongside the replicated storage.
+
+
+## 5. Evaluation (effectiveness and scalability)
+
+- [ ] BFT effectiveness: demonstrate correct results with 1 Byzantine replica, and show the failure or safety limit with 2.
+- [ ] BFT scalability: measure throughput and latency for `n = 4, 7, 10` (`f = 1, 2, 3`). Discuss the O(n^2) message cost and add a benchmark script under `scripts/`.
+- [ ] MTD effectiveness: measure the attack success rate with and without MTD, and how stale reconnaissance becomes over time.
+- [ ] MTD cost: measure legitimate requests lost or delayed during a rotation, rotation time, and the cost of different rotation frequencies.
+- [ ] MTD scalability: measure registry load as the number of rotating services and clients grows (reuse `run_scalability_benchmark.sh`).
+- [ ] Export the results to CSV and figures for the report.
+
+
+## 6. Report (LaTeX, 50%)
+
+- [ ] Create `report/` from the Project 1 template (`docs/proj1_report/`) and update the title and build scripts.
+- [ ] Write each section (the State of the Art section was removed from the requirements):
+  - [ ] Introduction.
+  - [ ] Service Architecture Used: what functional purpose it fulfils. Reuse and update Project 1 Section 3 with the replicas, the MTD controller and FQSN naming.
+  - [ ] Risk Management and Mitigation for the two faults: attack surfaces, plus attack-defense trees for BFT and MTD (new figures, see `docs/attack_defense_tree.md` for the Project 1 style).
+  - [ ] Approach to each fault. For each, cover: the threat, why it is relevant, how it is exploited, the mechanism, why it works, and validation.
+  - [ ] Evaluation of the solution's effectiveness and scalability (results from section 5).
+  - [ ] Conclusions: findings, limitations and why the solution is not perfect (this earns points), and future work.
+    - Example limitations: BFT assumes at most `f` faulty replicas and costs O(n^2) messages; MTD can be beaten by a fast attacker who re-scans, and rotation has an availability cost.
+  - [ ] An explicit section or subsection on the integration with Project 1, for the bonus.
+- [ ] Update `references.bib` (PBFT by Castro and Liskov, MTD surveys, etc.).
+- [ ] Proofread and compile the final `main.pdf`.
+
+
+## 7. Demo video (50% together with the repository)
+
+- [ ] Write a demo runbook for Project 2 (update `DEMO_RUNBOOK.md`).
+- [ ] Add a demo script (e.g. `scripts/demonstrate_tolerance.sh`) that runs each scenario end to end.
+- [ ] For each fault, the video must explain: the threat, why it is relevant, how it can be exploited, what the mechanism is, why it works, and a practical validation.
+- [ ] Record and edit the video. Show the Prometheus and Wazuh dashboards reacting (integration bonus).
+
+
+## 8. Final delivery
+
+- [ ] Update `readme.md`: architecture diagram, how to run, and the new components.
+- [ ] Update `docs/` with the Project 2 design docs (BFT, MTD, evaluation).
+- [ ] Remove stale Project 1-only artifacts that are no longer referenced.
+- [ ] Do a final run on a clean VM: `deploy.sh`, then the demo script, then `cleanup.sh`, and make sure all tests pass.
+- [ ] Submit the report, repository and video by December 31.

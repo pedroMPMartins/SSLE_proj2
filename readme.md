@@ -12,7 +12,7 @@ This is the system developed for the second project of the SSLE course (Security
 
 ## Repository Structure
 
-- **[README.md](README.md)**: this document.
+- **[readme.md](readme.md)**: this document.
 
 - **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**: step-by-step presentation runbook and checklist for the in-class live evaluation.
 
