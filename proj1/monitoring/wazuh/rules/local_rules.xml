@@ -1,0 +1,105 @@
+<!--
+  SSLE Project 1: Wazuh Custom Detection Rules (Practical Guide 4)
+  Location on Wazuh Manager: /var/ossec/etc/rules/local_rules.xml
+-->
+<group name="ssle,web,appsec,attack">
+
+  <!-- Rule 100100: Shellshock (CVE-2014-6271) Exploit Detection -->
+  <rule id="100100" level="12">
+    <if_group>web|access_log</if_group>
+    <match>() { :; };|() { :;};</match>
+    <description>SSLE SIEM Alert: Shellshock (CVE-2014-6271) command injection attempt detected</description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1190</id>
+    </mitre>
+    <info type="cve">CVE-2014-6271</info>
+  </rule>
+
+  <!-- Rule 100101: AlienVault Malicious IP Reputation Match -->
+  <rule id="100101" level="10">
+    <if_group>web|access_log</if_group>
+    <list field="srcip" lookup="address_match_key">etc/lists/alienvault_reputation</list>
+    <description>SSLE SIEM Alert: HTTP request from blacklisted IP in AlienVault Reputation List</description>
+    <mitre>
+      <id>T1071</id>
+      <id>T1590</id>
+    </mitre>
+    <group>reputation,threat_intel</group>
+  </rule>
+
+  <!-- Rule 100102: High-Rate HTTP Flood / DoS Alert -->
+  <rule id="100102" level="8" frequency="20" timeframe="5">
+    <if_matched_group>web</if_matched_group>
+    <same_source_ip />
+    <description>SSLE SIEM Alert: High-rate HTTP request flood detected from same IP</description>
+    <mitre>
+      <id>T1498</id>
+    </mitre>
+    <group>dos,flood,botnet</group>
+  </rule>
+
+  <!-- Rule 100103: Unauthorized Service Registry Tampering (403 Forbidden) -->
+  <rule id="100103" level="9">
+    <if_group>web|access_log</if_group>
+    <match>DELETE /register/</match>
+    <id>403</id>
+    <description>SSLE SIEM Alert: Unauthorized rogue service deregistration attempt blocked</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+  </rule>
+
+  <!-- Rule 100104: Route & Signals Hijacking / MitM Tampering Detected (401 Unauthorized on Ingest) -->
+  <rule id="100104" level="11">
+    <if_group>web|access_log</if_group>
+    <match>POST /ingest</match>
+    <id>401</id>
+    <description>SSLE SIEM Alert: Route/Signals Hijacking (MitM) or Cryptographic Signature Tampering detected</description>
+    <mitre>
+      <id>T1557</id>
+      <id>T1565</id>
+    </mitre>
+    <group>mitm,tampering,integrity</group>
+  </rule>
+
+  <!-- Rule 100105: Base Rule for HTTP 429 Rate Limit Breaches -->
+  <rule id="100105" level="4">
+    <if_group>web|access_log</if_group>
+    <id>429</id>
+    <description>SSLE Microservice: Rate limit threshold exceeded (HTTP 429)</description>
+    <group>ratelimit</group>
+  </rule>
+
+  <!-- Rule 100106: Repeated HTTP 429 Rate Limit Violations (Active Response Quarantine) -->
+  <rule id="100106" level="10" frequency="5" timeframe="10">
+    <if_matched_sid>100105</if_matched_sid>
+    <same_source_ip />
+    <description>SSLE SIEM Alert: Repeated rate-limit threshold violations (HTTP 429) detected from same IP across microservice cluster</description>
+    <mitre>
+      <id>T1498</id>
+      <id>T1499</id>
+    </mitre>
+    <group>dos,flood,ratelimit</group>
+  </rule>
+
+  <!-- Rule 100107: Base Rule for HTTP 413 Oversized Payload Submissions -->
+  <rule id="100107" level="4">
+    <if_group>web|access_log</if_group>
+    <id>413</id>
+    <description>SSLE Microservice: Oversized payload rejected (HTTP 413)</description>
+    <group>payload_clamp</group>
+  </rule>
+
+  <!-- Rule 100108: Repeated HTTP 413 Oversized Payload Submissions (Active Response Quarantine) -->
+  <rule id="100108" level="10" frequency="3" timeframe="10">
+    <if_matched_sid>100107</if_matched_sid>
+    <same_source_ip />
+    <description>SSLE SIEM Alert: Repeated oversized payload submissions detected from same IP across microservice cluster</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>dos,payload_clamp,buffer_overflow</group>
+  </rule>
+
+</group>

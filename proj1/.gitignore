@@ -1,0 +1,15 @@
+bin/
+temp_data.db
+certs/
+__pycache__/
+
+# Latex
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.toc
+*.gz
+*.fls
+*.fdb_latexmk

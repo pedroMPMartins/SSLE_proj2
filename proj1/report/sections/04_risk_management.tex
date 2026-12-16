@@ -1,0 +1,81 @@
+\section{Risk Management and Mitigation}
+\label{sec:risk_management}
+
+Systematic defense requires mapping the system's attack surfaces and formally modeling how adversaries navigate multi-step attack vectors to achieve their goals.
+
+\subsection{Attack Surface Decomposition}
+The microservice architecture presents four primary attack surfaces:
+\begin{enumerate}
+    \item \textbf{Perimeter Ingestion Surface (\texttt{:5001}):} Public-facing HTTP endpoints accepting external telemetry from IoT field sensors. Exposed to untrusted WAN networks, unauthenticated input floods, header-based code injection attacks, and payload bloat.
+    \item \textbf{Service Registry Catalog (\texttt{:5050}):} Internal discovery control plane. If left unauthenticated, adversaries could inject rogue service definitions (redirecting traffic to malicious sinks) or execute rogue deregistration attacks (\texttt{DELETE /register/\{id\}}), creating an operational Denial-of-Service.
+    \item \textbf{Inter-Service Network Transit:} Unencrypted communications between the Ingestion Gateway and Storage (\texttt{:5002}) or Analytics (\texttt{:5003}) traverse local bridge networks. Adversaries with local access or compromised container neighbors could intercept packets, modify values in flight, or replay historical readings.
+    \item \textbf{Persistent Storage Layer (\texttt{/data/temp\_data.db}):} Relational SQLite database shared via host bind-mounts. Subject to concurrent write contention, disk exhaustion, and unauthorized data corruption if container boundaries are breached.
+\end{enumerate}
+
+\subsection{Formal Attack-Defense Tree (ADTree)}
+To evaluate threat interactions, I construct an Attack-Defense Tree~\citep{kordy2014dag} rooted at the adversarial objective: \textbf{Compromise Telemetry System Availability, Integrity, or Confidentiality}. \cref{fig:adtree} illustrates the conjunctive/disjunctive decomposition and deployed security countermeasures.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    scale=0.92, transform shape,
+    goal/.style={rectangle, draw=red!80!black, fill=red!15, rounded corners, thick, align=center, font=\small\bfseries, minimum height=1.0cm, minimum width=7.0cm},
+    attack/.style={rectangle, draw=red!70!black, fill=red!5, rounded corners, thick, align=center, font=\footnotesize, minimum height=1.0cm, text width=3.3cm},
+    defense/.style={rectangle, draw=green!60!black, fill=green!15, rounded corners, thick, align=center, font=\footnotesize, minimum height=1.2cm, text width=3.3cm},
+    edge/.style={-Latex, thick, draw=black!70},
+    defedge/.style={-Latex, dashed, thick, draw=green!60!black}
+]
+
+% Root Goal at (0, 0)
+\node[goal] (root) at (0, 0) {Compromise SSLE Telemetry Architecture};
+
+% Tier 1 Attacks at y = -2.0
+\node[attack] (t1) at (-5.7, -2.0) {T1: Remote Code\\Execution (Shellshock)};
+\node[attack] (t2) at (-1.9, -2.0) {T2: Volumetric DoS\\\& Resource Starvation};
+\node[attack] (t3) at (1.9, -2.0) {T3: In-Flight MitM\\Payload Tampering};
+\node[attack] (t4) at (5.7, -2.0) {T4: Service Registry\\Rogue Deregistration};
+
+% Edges from root to attacks
+\draw[edge] (root.south) -- (t1.north);
+\draw[edge] (root.south) -- (t2.north);
+\draw[edge] (root.south) -- (t3.north);
+\draw[edge] (root.south) -- (t4.north);
+
+% Defenses at y = -4.2
+\node[defense] (d1) at (-5.7, -4.2) {D1: Shellshock Regex\\Filter \& Wazuh SIEM\\(\texttt{firewall-drop})};
+\node[defense] (d2) at (-1.9, -4.2) {D2: Token Bucket (15 rps)\\\& Request Payload\\Clamp ($1\,\text{MB}$)};
+\node[defense] (d3) at (1.9, -4.2) {D3: HMAC-SHA256\\Signatures \& 10s\\Replay Window Drift};
+\node[defense] (d4) at (5.7, -4.2) {D4: Bearer Admin\\Token Auth \& FQSN\\Consistency Checks};
+
+% Defenses to attacks
+\draw[defedge] (d1) -- node[right, font=\scriptsize] {Mitigates} (t1);
+\draw[defedge] (d2) -- node[right, font=\scriptsize] {Throttles} (t2);
+\draw[defedge] (d3) -- node[right, font=\scriptsize] {Rejects} (t3);
+\draw[defedge] (d4) -- node[right, font=\scriptsize] {Denies} (t4);
+
+\end{tikzpicture}
+\caption{Attack-Defense Tree (ADTree) for Project 1: Adversarial threats ($T_1 \dots T_4$) and their corresponding cryptographic, rate-limiting, and SIEM countermeasures ($D_1 \dots D_4$).}
+\label{fig:adtree}
+\end{figure}
+
+\subsection{Quantitative Threat Attribution}
+To ground the security analysis in measurable metrics, \cref{tab:threat_metrics} evaluates the adversary cost, technical skill required, probability of occurrence, and defense effectiveness for each modeled vector.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Quantitative Risk Assessment and Defense Metrics.}
+\label{tab:threat_metrics}
+\begin{tabularx}{\textwidth}{lccccX}
+\toprule
+\textbf{Threat Vector} & \textbf{Skill} & \textbf{Attacker Cost} & \textbf{Likelihood} & \textbf{Impact} & \textbf{Deployed Countermeasure} \\
+\midrule
+\textbf{T1: Shellshock RCE} & Low & Low & High & Critical & Input filter rejects \texttt{() \{ :;\}} with 403, and Wazuh Rule 100100 drops IP for 60s. \\
+\textbf{T2: Volumetric DoS} & Low & Medium & High & High & Token-bucket throttles with 429, payload clamped at $1\,\text{MB}$ (413), and Wazuh drops IP cluster-wide. \\
+\textbf{T3: MitM Tampering} & Medium & Medium & Medium & High & HMAC-SHA256 rejects modified bytes with 401, and timestamp window rejects replays ($>10\,\text{s}$). \\
+\textbf{T4: Registry Hijacking} & Low & Low & Medium & Critical & Admin Token authentication enforces 403 on unauthorized service deletions. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+By implementing defenses across layers (network, gateway middleware, cryptography, and SIEM active response), the architecture adheres to Saltzer and Schroeder's classic security principles~\citep{saltzer1975protection}: \textit{Defense in Depth}, \textit{Complete Mediation}, and \textit{Fail-Safe Defaults}.
