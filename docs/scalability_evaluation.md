@@ -64,7 +64,7 @@ $$\text{Memory per Service} = \text{sizeof}(\text{models.Service}) \approx 420 \
 This confirms that the in-memory registry footprint is negligible even in low-spec Incus containers (e.g., `limits.memory = 256MiB`).
 
 ### 2.3 Empirical Scale-Up Benchmark Results
-Benchmarked using [`scripts/run_scalability_benchmark.sh`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/scripts/run_scalability_benchmark.sh):
+Benchmarked using [`scripts/run_scalability_benchmark.sh`](../scripts/run_scalability_benchmark.sh):
 
 | Registered Services ($N$) | Registration Throughput (ops/s) | Direct Lookup Latency ($p50$) | Filtered Query Latency ($p95$) | Memory Allocated |
 | :--- | :--- | :--- | :--- | :--- |
@@ -87,7 +87,7 @@ In edge computing and sensor networks, sensor devices frequently poll service re
 3. Telemetry is sent to distant gateways, incurring high inter-datacenter / cross-region bandwidth charges and latency jitter.
 
 ### 3.2 The Solution: Hierarchical Locality-Aware Discovery
-Implemented in [`internal/function/discover.go`](file:///home/i/Desktop/Pedro/Universidade/4-1/SSLE/proj1/internal/function/discover.go):
+Implemented in [`internal/function/discover.go`](../internal/function/discover.go):
 * **Hierarchy Tiers:**
   1. **Tier 1 (Intra-Zone):** Matches client's exact `Zone` (e.g. `lab-ssle`). Traffic remains on local switch/bridge (`10.20.1.0/24`). Zero WAN egress.
   2. **Tier 2 (Intra-Region):** Expands to client's `Region` (e.g. `pt-aveiro`) only if Tier 1 has zero healthy replicas.

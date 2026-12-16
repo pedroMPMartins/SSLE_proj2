@@ -1,3 +1,73 @@
 # SSLE Project 2
 
-Repository for the project 2 of the SSLE subject.
+This is the system developed for the second project of the SSLE course (Security in Large Scale Systems, aka *Segurança de Sistemas de Larga Escala*, University of Aveiro).
+
+![](/009.gif)
+
+
+## Table of Contents
+
+- [Repository Structure](#repository-structure)
+
+
+## Repository Structure
+
+- **[README.md](README.md)**: this document.
+
+- **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**: step-by-step presentation runbook and checklist for the in-class live evaluation.
+
+- **[deploy.sh](deploy.sh)**: master Incus orchestrator deploying all 7 microservices, Prometheus monitoring, and Wazuh SIEM into Linux containers.
+
+- **[cleanup.sh](cleanup.sh)**: master Incus teardown script that cleanly stops and removes all containers and shared host volumes.
+
+- **[run.sh](run.sh)**: standalone 9-stage showcase harness orchestrating the full system on localhost with health checks, threat demonstrations, FCAPS correlation, and scalability benchmarks.
+
+- **[test_runner.sh](test_runner.sh)**: automated isolated CI regression test runner. Runs all 8 validation stages across dedicated high-range ports.
+
+- **[build_binaries.sh](build_binaries.sh)**: build script compiling all static Go binaries into the `./bin/` directory.
+
+- **cmd**: Go source code for all system microservices, exporters, and attacker simulation tools.
+  - **[cmd/registry](cmd/registry)**: Service Registry with Hierarchical FQSN, locality-aware discovery, and rapid incident localization.
+  - **[cmd/ingestion](cmd/ingestion)**: IoT data ingestion gateway with rate limiting, input bounds checking, Shellshock header filtering, and HMAC-SHA256 signature verification.
+  - **[cmd/storage](cmd/storage)**: SQLite persistent storage service for telemetry data.
+  - **[cmd/analytics](cmd/analytics)**: analytics worker calculating aggregate temperature statistics.
+  - **[cmd/temperature](cmd/temperature)**: simulated IoT edge temperature sensor emitting HMAC-signed readings.
+  - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering).
+  - **[cmd/health_exporter](cmd/health_exporter)**: Prometheus exporter exposing service health states with physical and logical location labels.
+  - **[cmd/diagnostics_exporter](cmd/diagnostics_exporter)**: Prometheus exporter tracking requests per second and CPU usage.
+  - **[cmd/pushgateway_publisher](cmd/pushgateway_publisher)**: Prometheus Pushgateway publisher answering the Guide 3 challenge.
+
+- **internal**: internal Go modules shared across services.
+  - **[internal/models](internal/models)**: data models for telemetry payloads, service metadata, and hierarchical location (FQSN).
+  - **[internal/function](internal/function)**: locality-aware service discovery algorithms and routing logic.
+
+- **monitoring**: observability and SIEM configuration files.
+  - **[monitoring/prometheus.yml](monitoring/prometheus.yml)**: Prometheus scrape configuration and service endpoints.
+  - **[monitoring/prometheus_alerts.yml](monitoring/prometheus_alerts.yml)**: Prometheus alerting rules for latency thresholds, crashes, and resource limits.
+  - **[monitoring/deploy_monitoring.sh](monitoring/deploy_monitoring.sh)**: standalone Prometheus container deployment script.
+  - **[monitoring/wazuh](monitoring/wazuh)**: Wazuh SIEM configuration, including custom detection rules (`local_rules.xml`), decoders, and AlienVault IP reputation lists.
+
+- **scripts**: automated attack, benchmark, and fault management scripts.
+  - **[scripts/demonstrate_three_threats.sh](scripts/demonstrate_three_threats.sh)**: unified script demonstrating all three syllabus threats (Shellshock, DDoS, and MitM).
+  - **[scripts/fcaps_event_correlator.py](scripts/fcaps_event_correlator.py)**: autonomous 5-stage FCAPS event correlation engine for incident detection and root-cause analysis.
+  - **[scripts/run_ddos_benchmark.sh](scripts/run_ddos_benchmark.sh)**: automated DDoS benchmark script measuring p50/p95 latencies and throughput under attack.
+  - **[scripts/run_scalability_benchmark.sh](scripts/run_scalability_benchmark.sh)**: registry scale-up (up to 1,000 services) and WAN bandwidth optimization benchmark.
+  - **[scripts/set_target_limits.sh](scripts/set_target_limits.sh)**: helper to set Incus CPU and memory cgroups resource limits.
+  - **[scripts/deploy_ddos_clients.sh](scripts/deploy_ddos_clients.sh)**: script to deploy botnet client containers.
+  - **[scripts/deploy_mitm_topology.sh](scripts/deploy_mitm_topology.sh)**: script to set up dual-subnet route interception topology for MitM testing.
+  - **[scripts/generate_certs.sh](scripts/generate_certs.sh)**: certificate generation script for TLS and mTLS verification.
+
+- **docs**: technical documentation, threat modeling, and lab guide reports.
+  - **[docs/three_threats_evaluation.md](docs/three_threats_evaluation.md)**: comprehensive evaluation of the three chosen threats according to syllabus criteria.
+  - **[docs/attack_defense_tree.md](docs/attack_defense_tree.md)**: formal Attack-Defense Trees for the three syllabus threats.
+  - **[docs/fcaps_fault_management.md](docs/fcaps_fault_management.md)**: 5-stage FCAPS fault management specifications and correlation matrices.
+  - **[docs/scalability_evaluation.md](docs/scalability_evaluation.md)**: quantitative scalability models, Big-O analysis, and bandwidth savings proofs.
+  - **[docs/guide3_monitoring_and_defense.md](docs/guide3_monitoring_and_defense.md)**: Guide 3 Prometheus monitoring and defense countermeasures.
+  - **[docs/guide4_siem_wazuh.md](docs/guide4_siem_wazuh.md)**: Guide 4 Wazuh SIEM integration, log forwarding, and active response.
+  - **[docs/guide5_ddos_and_hardening.md](docs/guide5_ddos_and_hardening.md)**: Guide 5 DDoS simulation and target hardening.
+  - **[docs/guide5_mitm_and_cryptography.md](docs/guide5_mitm_and_cryptography.md)**: Guide 5 Route Hijacking and cryptographic integrity.
+
+- **report**: academic project report in LaTeX format.
+  - **[report/main.pdf](report/main.pdf)**: compiled final project evaluation report.
+  - **[report/main.tex](report/main.tex)**: root LaTeX source document.
+  - **[report/sections](report/sections)**: individual LaTeX sections (Introduction, State of the Art, Architecture, Risk Management, Threats, FCAPS, Evaluation, Conclusion).
