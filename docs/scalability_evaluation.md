@@ -1,4 +1,4 @@
-# SSLE Project 1: Quantitative Scalability Evaluation & Bandwidth Optimization
+# SSLE Project 2: Quantitative Scalability Evaluation & Bandwidth Optimization
 
 **Course:** Security in Large Scale Systems (SSLE) — University of Aveiro  
 **Evaluation Scope:** Scalability, Algorithmic Complexity, and Resource Optimization  

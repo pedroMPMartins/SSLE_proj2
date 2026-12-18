@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Complete Infrastructure Demonstrator & Showcase Harness
+# SSLE Project 2: Complete Infrastructure Demonstrator & Showcase Harness
 # Creates and orchestrates the entire SOA, monitoring, and security fabric.
 # Demonstrates live health, hierarchical discovery, three syllabus threats,
 # FCAPS event correlation, and quantitative scalability with vibrant visual output.
@@ -115,7 +115,7 @@ for arg in "$@"; do
             AUTO_MODE=true
             ;;
         --help|-h)
-            echo "SSLE Project 1: Complete Infrastructure Demonstrator"
+            echo "SSLE Project 2: Complete Infrastructure Demonstrator"
             echo "Usage: ./run.sh [OPTIONS]"
             echo ""
             echo "Options:"

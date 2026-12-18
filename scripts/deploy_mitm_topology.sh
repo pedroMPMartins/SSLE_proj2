@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Dual-Subnet Incus Topology for MitM Interception (Guide 5 - Threat 3)
+# SSLE Project 2: Dual-Subnet Incus Topology for MitM Interception (Guide 5 - Threat 3)
 # Topology:
 #   [ssle-sensor-client] (10.20.1.50)
 #            |

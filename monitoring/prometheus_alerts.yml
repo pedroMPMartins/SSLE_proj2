@@ -1,5 +1,5 @@
 # ==============================================================================
-# SSLE Project 1: Prometheus Alerting Rules for FCAPS Fault Management
+# SSLE Project 2: Prometheus Alerting Rules for FCAPS Fault Management
 # Defines anomaly detection thresholds for Stage 1 (Detecting) of the FCAPS cycle
 # ==============================================================================
 groups:

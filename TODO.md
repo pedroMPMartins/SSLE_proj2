@@ -11,10 +11,10 @@
 
 ## 0. Housekeeping
 
-- [ ] Confirm the two chosen faults (BFT + MTD) with the supervisor (vitorcunha@ua.pt).
-- [ ] Fix `readme.md`:
-  - [ ] Point the `report/` links to the new Project 2 report.
-- [ ] Rename leftover "Project 1" strings in scripts and banners (e.g. `run.sh`, `deploy.sh`, report build scripts).
+- [x] Confirm the two chosen faults (BFT + MTD) with the supervisor (vitorcunha@ua.pt).
+- [x] Fix `readme.md`:
+  - [x] Point the `report/` links to the new Project 2 report.
+- [x] Rename leftover "Project 1" strings in scripts and banners (e.g. `run.sh`, `deploy.sh`, report build scripts).
 - [x] Regenerate the certificates with `scripts/generate_certs.sh` and check that `./build_binaries.sh`, `./test_runner.sh` and `./run.sh` still work from the new root.
 
 

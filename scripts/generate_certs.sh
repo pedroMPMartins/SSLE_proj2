@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: TLS / mTLS Certificate Generator (Practical Guide 5 - Threat 3)
+# SSLE Project 2: TLS / mTLS Certificate Generator (Practical Guide 5 - Threat 3)
 # Generates Root CA, Server Certificates, Client Certificates, and Rogue MitM CA
 # ==============================================================================
 set -euo pipefail

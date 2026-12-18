@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SSLE Project 1: FCAPS Fault Management & Event Correlation Engine
+SSLE Project 2: FCAPS Fault Management & Event Correlation Engine
 Implements the 5-stage FCAPS cycle for distributed SOA environments:
   1. Detecting:               Monitors Prometheus metrics for operational anomalies.
   2. Diagnosing & Isolating:  Queries Service Registry /services/locate to map physical/logical container.

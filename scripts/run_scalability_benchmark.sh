@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Quantitative Scalability Benchmark Harness
+# SSLE Project 2: Quantitative Scalability Benchmark Harness
 # Evaluates:
 #   1. Registry Scalability: Registration throughput & lookup latency (N=10..1000)
 #   2. Locality-Aware Discovery: Bandwidth optimization modeling (LAN vs. WAN)
@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 
 echo "================================================================================"
-echo "          SSLE Project 1: Quantitative Scalability Evaluation Harness           "
+echo "          SSLE Project 2: Quantitative Scalability Evaluation Harness           "
 echo "================================================================================"
 echo "Registry Target:  $REGISTRY_URL"
 echo "Ingestion Target: $INGESTION_URL"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Master Incus Infrastructure Deployment Orchestrator
+# SSLE Project 2: Master Incus Infrastructure Deployment Orchestrator
 # Provisions the entire 7-tier SOA fabric + Prometheus Monitoring + Wazuh SIEM
 # in isolated Linux Containers (Incus) with automated configuration and verification.
 # ==============================================================================
@@ -40,7 +40,7 @@ for arg in "$@"; do
             DEPLOY_WAZUH=false
             ;;
         --help|-h)
-            echo -e "${BOLD}SSLE Project 1: Complete Incus Infrastructure Orchestrator${NC}"
+            echo -e "${BOLD}SSLE Project 2: Complete Incus Infrastructure Orchestrator${NC}"
             echo -e "Usage: ./deploy.sh [OPTIONS]\n"
             echo -e "Options:"
             echo -e "  --skip-monitoring   Skip Prometheus monitoring container deployment"
@@ -82,7 +82,7 @@ log_error() {
 # ------------------------------------------------------------------------------
 # Pre-Flight Verification
 # ------------------------------------------------------------------------------
-log_banner "SSLE Project 1: Complete Incus Deployment"
+log_banner "SSLE Project 2: Complete Incus Deployment"
 
 log_info "Performing pre-flight tooling verification..."
 if ! command -v incus &>/dev/null; then

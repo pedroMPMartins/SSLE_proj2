@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Master Incus Infrastructure Cleanup & Teardown
+# SSLE Project 2: Master Incus Infrastructure Cleanup & Teardown
 # Stops and deletes all SSLE microservices, exporters, Prometheus, and Wazuh containers.
 # ==============================================================================
 set -uo pipefail
@@ -13,7 +13,7 @@ BOLD='\033[1m'
 NC='\033[0m'
 
 echo -e "\n${YELLOW}${BOLD}================================================================================${NC}"
-echo -e "${YELLOW}${BOLD}  SSLE Project 1: Complete Incus Infrastructure Teardown${NC}"
+echo -e "${YELLOW}${BOLD}  SSLE Project 2: Complete Incus Infrastructure Teardown${NC}"
 echo -e "${YELLOW}${BOLD}================================================================================${NC}\n"
 
 ALL_CONTAINERS=(

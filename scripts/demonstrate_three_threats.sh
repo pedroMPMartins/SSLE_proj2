@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Unified Three Threats Demonstrator & Evaluation Harness
+# SSLE Project 2: Unified Three Threats Demonstrator & Evaluation Harness
 # Evaluates and validates the three required syllabus threats:
 #   1. Threat 1: Web Exploitation & Reputation Systems (Shellshock CVE-2014-6271 & AlienVault CDB)
 #   2. Threat 2: Massive Denial-of-Service Disruptions & Botnets (Volumetric Flood & Rate Limiting)
@@ -23,7 +23,7 @@ NC='\033[0m'
 print_banner() {
     echo -e "${CYAN}${BOLD}"
     echo "================================================================================"
-    echo "       SSLE Project 1: Unified Three Threats Demonstration & Verification       "
+    echo "       SSLE Project 2: Unified Three Threats Demonstration & Verification       "
     echo "================================================================================"
     echo -e "${NC}"
     echo "Target Ingestion Service: $TARGET_URL"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# SSLE Project 1: Teardown Dual-Subnet Incus Topology for MitM Interception
+# SSLE Project 2: Teardown Dual-Subnet Incus Topology for MitM Interception
 # ==============================================================================
 set -euo pipefail
 
