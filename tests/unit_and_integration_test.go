@@ -1274,8 +1274,47 @@ func TestGlobalMicroservicesDoSProtection(t *testing.T) {
 	}
 }
 
+// TestDeployScriptLocationEnvironmentVariables guards against deploy.sh setting location
+// variables under names the services never read, which silently drops the FQSN metadata.
+func TestDeployScriptLocationEnvironmentVariables(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "deploy.sh"))
+	if err != nil {
+		t.Fatalf("Failed to read deploy.sh: %v", err)
+	}
+	script := string(content)
 
+	// Location variable names that the services do not read must not be set
+	for _, stale := range []string{`Environment="REGION=`, `Environment="ZONE=`, `Environment="CONTAINER_NAME=`} {
+		if strings.Contains(script, stale) {
+			t.Errorf("deploy.sh still sets unread location variable %s...", stale)
+		}
+	}
 
+	// Every core service unit must set the four location variables read by BuildDefaultLocation
+	services := []string{"registry", "storage", "ingestion", "analytics", "temperature"}
+	for _, svc := range services {
+		unitStart := strings.Index(script, "/etc/systemd/system/ssle-"+svc+".service")
+		if unitStart == -1 {
+			t.Errorf("Systemd unit for ssle-%s not found in deploy.sh", svc)
+			continue
+		}
+		unitEnd := strings.Index(script[unitStart:], "\nEOF")
+		if unitEnd == -1 {
+			t.Errorf("Unterminated systemd unit heredoc for ssle-%s in deploy.sh", svc)
+			continue
+		}
+		unit := script[unitStart : unitStart+unitEnd]
 
-
-
+		expected := []string{
+			`Environment="SERVICE_REGION=pt-aveiro"`,
+			`Environment="SERVICE_ZONE=lab-ssle"`,
+			`Environment="PHYSICAL_HOST=vm-node-1"`,
+			`Environment="LOGICAL_ENV=incus:ssle-` + svc + `"`,
+		}
+		for _, line := range expected {
+			if !strings.Contains(unit, line) {
+				t.Errorf("Systemd unit for ssle-%s is missing %s", svc, line)
+			}
+		}
+	}
+}

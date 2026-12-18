@@ -58,6 +58,8 @@ This is the system developed for the second project of the SSLE course (Security
   - **[scripts/generate_certs.sh](scripts/generate_certs.sh)**: certificate generation script for TLS and mTLS verification.
 
 - **docs**: technical documentation, threat modeling, and lab guide reports.
+  - **[docs/design_bft.md](docs/design_bft.md)**: Project 2 design of the Byzantine fault tolerant storage (threat model, simplified PBFT protocol, view change, snapshot reads, checkpoints and state transfer).
+  - **[docs/design_mtd.md](docs/design_mtd.md)**: Project 2 design of the Moving Target Defense on the ingestion gateway (threat model, container pool rotation, triggers, registry hardening, client re-resolution).
   - **[docs/three_threats_evaluation.md](docs/three_threats_evaluation.md)**: comprehensive evaluation of the three chosen threats according to syllabus criteria.
   - **[docs/attack_defense_tree.md](docs/attack_defense_tree.md)**: formal Attack-Defense Trees for the three syllabus threats.
   - **[docs/fcaps_fault_management.md](docs/fcaps_fault_management.md)**: 5-stage FCAPS fault management specifications and correlation matrices.

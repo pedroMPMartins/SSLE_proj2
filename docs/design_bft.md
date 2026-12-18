@@ -1,0 +1,204 @@
+# SSLE Project 2: Byzantine Fault Tolerant Storage - Design
+
+**Fault tolerated:** Distributed consensus - Byzantine Fault Tolerance (BFT)
+**Protected component:** telemetry storage (`cmd/storage` in Project 1)
+**Status:** design agreed, not yet implemented
+
+
+## 1. Goal
+
+In Project 1, all telemetry is written to one storage service, and analytics reads the same SQLite file directly. A single compromised storage node can therefore silently alter, drop or invent readings, and every downstream consumer (analytics, dashboards, the report) believes it.
+
+Project 2 replaces this single node with `n = 3f + 1` storage replicas that agree on the order and content of every write using a simplified PBFT protocol (Castro and Liskov, 1999). The system keeps returning correct results as long as at most `f` replicas are faulty in arbitrary (Byzantine) ways.
+
+Default deployment: `n = 4`, `f = 1`. The evaluation also runs `n = 7, 10` (`f = 2, 3`).
+
+
+## 2. Threat model
+
+### 2.1 System model
+
+- `n = 3f + 1` replicas `r1 .. rn`, each in its own Incus container with its own SQLite database.
+- Network: partially synchronous. Messages may be delayed, dropped, duplicated or reordered, but delays are eventually bounded.
+  - **Safety** (all correct replicas execute the same writes in the same order) holds under any network behavior.
+  - **Liveness** (requests eventually commit) requires the eventual delay bound, and is driven by timeouts.
+
+### 2.2 Attacker capabilities
+
+The attacker can:
+
+- Fully control up to `f` replicas, which may collude. A controlled replica can:
+  - tamper with stored values or with the replies it returns;
+  - equivocate when it is the primary (send different orderings or requests to different backups);
+  - stay silent or crash;
+  - send malformed, replayed or forged consensus messages (claiming to be another replica).
+- Observe, delay, drop, replay and inject messages on the replica network, from a compromised replica or from an external host (`cmd/attacker`).
+
+The attacker cannot:
+
+- Break Ed25519 or SHA-256, or obtain the private key of a correct replica.
+- Control more than `f` replicas. Exceeding this threshold is evaluated explicitly (section 9) to show where the guarantee ends.
+
+### 2.3 Trusted components and assumptions
+
+- **Key generation and distribution** at deploy time (run on the host, keys pushed into each container).
+- **Static membership configuration**: the list of replica IDs, URLs and public keys. Membership is never read from the registry. Replicas still register in the registry with FQSN names, but only for discovery and incident localization.
+- **Ingestion** as the BFT client. A compromised ingestion can submit well-signed but bogus readings. This is outside the BFT fault model: ingestion is protected by the Project 1 defenses (sensor HMAC, input validation) and by MTD (see `docs/design_mtd.md`).
+- **Analytics** as a reading client. It verifies replies itself, so it does not trust any single replica.
+- The host VM and the Incus daemon.
+
+### 2.4 Fault threshold
+
+`f = floor((n - 1) / 3)`. Quorums used below:
+
+| Quorum | Size | Purpose |
+|---|---|---|
+| Prepared / committed / view change / stable checkpoint | `2f + 1` | Any two quorums intersect in at least one correct replica |
+| Client reply acceptance | `f + 1` matching | At least one correct replica vouches for the result |
+
+
+## 3. Architecture
+
+```
+temperature --HMAC--> ingestion --signed REQUEST--> r1 (primary in view 0)
+                                                    r2 \
+                                                    r3  > PRE-PREPARE / PREPARE / COMMIT (signed, all-to-all)
+                                                    r4 /
+                      ingestion <--signed REPLY---- all replicas  (accepts f+1 matching)
+
+analytics --status / snapshot query--> all replicas  (accepts f+1 matching)
+```
+
+- **Replicas.** Each replica runs the storage service in BFT mode with its own database (`/var/lib/ssle/replica.db` inside the container). The shared host directory and the `shared-db` disk device are removed from storage and analytics in `deploy.sh`.
+- **Shared library.** A new package `internal/bft` holds message types, canonical encoding, signing and verification, quorum tracking, and the client library used by ingestion (writes) and analytics (reads).
+- **Naming.** Replicas register with kind `storage-replica` and their replica ID as instance ID, for example `pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica`. A replica reported as faulty (equivocation, tampered reply, forged message) can be located immediately through `/services/locate/r1`.
+- **Transport.** HTTP (JSON) between replicas on `POST /bft/message`, behind the existing DoS middleware, access logging and hardened server.
+
+
+## 4. Authentication and key management
+
+- Every replica, and the ingestion client, has an **Ed25519 keypair** (Go standard library `crypto/ed25519`).
+- A key-generation step (new script, run on the host by `deploy.sh`) produces:
+  - one private key per replica and one for ingestion, each pushed only to its own container;
+  - `bft_config.json`, holding `n`, `f`, and for each replica its ID, URL and public key, plus the ingestion public key. This file is the static membership and is pushed to every replica, to ingestion and to analytics.
+- Every message is signed over the SHA-256 hash of its canonical encoding, which is the message without its signature field and with a fixed field order.
+- Signatures can be verified by anyone, so a forged message is rejected and logged, and an equivocating primary leaves **transferable evidence**: two signed PRE-PREPAREs for the same `(view, seq)` with different digests.
+- Left out: key rotation and revocation, and storing keys in hardware.
+
+
+## 5. Normal-case protocol (writes)
+
+Replicated state: the ordered log of telemetry writes and the table built by executing them.
+
+1. **Request.** Ingestion verifies the sensor reading as in Project 1 (HMAC, bounds, blocklist), then builds
+   `REQUEST{op: store(device_id, temperature, timestamp), client_id, client_seq, sig_client}`.
+   - `timestamp` is taken from the signed request, never from a replica's clock, so execution is deterministic.
+   - `client_seq` increases strictly, so replayed requests can be detected.
+
+   Ingestion sends the request to **all** replicas. Backups start a timer for it (section 6) and forward it to the primary.
+2. **Pre-prepare.** The primary of view `v` (`primary = v mod n`) assigns sequence number `s` and broadcasts `PRE-PREPARE{v, s, d = H(request), request}`.
+   A backup accepts it only if all of these hold:
+   - the signature is valid and comes from the primary of `v`;
+   - the backup is in view `v`;
+   - `s` is within the watermarks `[h, h + L]`;
+   - it has no other PRE-PREPARE for `(v, s)` with a different digest;
+   - the client signature is valid;
+   - `client_seq` is greater than the last one executed for that client.
+3. **Prepare.** Each backup broadcasts `PREPARE{v, s, d, i}`. A replica is *prepared* for `(v, s, d)` once it holds the PRE-PREPARE plus `2f` matching PREPAREs from distinct replicas.
+4. **Commit.** A prepared replica broadcasts `COMMIT{v, s, d, i}`. The request is *committed-local* once `2f + 1` matching COMMITs are collected.
+5. **Execute.** Requests are executed strictly in sequence order:
+   - insert the row `(seq = s, device_id, temperature, timestamp, request_digest = d)`;
+   - extend the state hash chain `state_s = H(state_{s-1} || d)`.
+6. **Reply.** Each replica sends `REPLY{v, client_seq, seq, result, state_s, i, sig}` to ingestion. Ingestion accepts the result once it has `f + 1` replies with the same `(client_seq, seq, result, state_s)`. If that does not happen before the client timeout, ingestion retransmits to all replicas. Replicas answer duplicates from a per-client reply cache.
+
+**Equivocation detection.** A backup that receives two validly signed PRE-PREPAREs for the same `(v, s)` with different digests:
+
+- stores both as proof;
+- emits a `BFT_EQUIVOCATION` log event naming the primary's FQSN;
+- immediately starts a view change.
+
+**Cost.** One write takes `O(n^2)` messages (the PREPARE and COMMIT phases are all-to-all) and `O(n^2)` signature verifications across the cluster.
+
+
+## 6. View change (simplified)
+
+- **Trigger.** A backup starts a timer `T_vc` when it learns of a request it has not executed. If the timer expires, or equivocation is detected, the backup stops accepting normal-case messages for `v` and broadcasts
+  `VIEW-CHANGE{v + 1, stable checkpoint (s_c, proof of 2f+1 signed CHECKPOINTs), P, i, sig}`,
+  where `P` holds every prepared certificate (PRE-PREPARE plus `2f` PREPAREs) for `s > s_c`.
+- **New view.** The new primary `(v + 1) mod n` collects `2f + 1` valid VIEW-CHANGEs and broadcasts `NEW-VIEW{v + 1, V, O}`:
+  - `V` is the set of VIEW-CHANGEs it used;
+  - `O` holds one PRE-PREPARE for every sequence number between the highest stable checkpoint and the highest prepared sequence in `V`. Each reuses the prepared digest if there is one, or a null operation otherwise.
+- **Verification.** Backups recompute `O` from `V`, reject the NEW-VIEW if it differs, and otherwise continue with the normal case in `v + 1`.
+- **Back-off.** `T_vc` doubles on each consecutive view change without progress, to avoid view-change storms. The default `T_vc` is 2 s and is configurable.
+
+Left out of the full PBFT protocol (stated as limitations in the report):
+
+- request batching;
+- MAC authenticators (signatures are used instead, which costs more CPU);
+- tentative execution;
+- the read-only optimization (reads use snapshots, section 7);
+- proactive recovery.
+
+Under an adversarial network, liveness is best-effort.
+
+
+## 7. Reads for analytics (snapshot reads)
+
+Analytics no longer opens a database. To answer `GET /average`:
+
+1. Analytics calls `GET /bft/status` on every replica and receives signed `{last_executed, state_digest}` replies.
+2. It picks `S` = the `(2f + 1)`-th highest reported `last_executed`.
+   - At least `2f + 1` replicas claim to have executed `S`, so at least `f + 1` correct replicas really have.
+   - A faulty replica that lies about its progress therefore cannot block the read.
+3. It calls `GET /bft/query?upto=S&agg=avg` on every replica. Each replica returns a signed `{S, state_S, count, avg}`, computed over rows with `seq <= S` in sequence order and rounded to 2 decimals, so the result is deterministic. A replica that has not yet executed `S` answers "not ready".
+4. Analytics accepts once it has `f + 1` identical `(S, state_S, count, avg)` replies. Its response includes `S` and the agreeing replicas. Replicas whose reply differs are logged as `BFT_DIVERGENT_REPLY` with their FQSN.
+
+This costs `O(n)` messages per read and needs no consensus round.
+
+
+## 8. Checkpoints and state transfer
+
+- **Checkpoints.** Every `K` executed requests (default `K = 50`), each replica broadcasts `CHECKPOINT{s, state_s, i, sig}`. When `2f + 1` matching CHECKPOINTs arrive, the checkpoint becomes *stable*:
+  - the message log up to `s` is discarded;
+  - the low watermark becomes `h = s`;
+  - the high watermark is `h + L`, with `L = 2K`.
+- **State transfer.** A replica that is behind requests the committed entries `(seq, request)` for the missing range from a peer (`GET /bft/state?from=x&to=s`). A replica knows it is behind when it sees a stable checkpoint above its last executed sequence, or receives messages above its high watermark.
+  - It replays those entries and checks that the resulting hash chain equals the digest of the stable checkpoint, which `2f + 1` replicas signed.
+  - If the check fails, it discards the data and tries the next peer. A faulty peer can therefore delay the transfer but cannot corrupt it.
+- **Crash recovery.** On restart, a replica reloads `last_executed`, `state_digest` and its current view from its database, then catches up through state transfer. The message log in memory is not persisted; losing it is safe because consensus never needs it after a stable checkpoint.
+
+
+## 9. Byzantine behaviors used for validation
+
+A replica can be started with `BYZANTINE_MODE`:
+
+| Mode | Behavior | Expected outcome with `f = 1` |
+|---|---|---|
+| `tamper` | Stores and returns altered temperatures | Its replies never reach `f + 1`; it is flagged as divergent; results stay correct |
+| `equivocate` | When primary, sends conflicting PRE-PREPAREs to different backups | Detected with signed proof; view change; the new primary continues |
+| `silent` | Drops all messages | When primary: a view change. When backup: no effect (`2f + 1` correct replicas remain) |
+| `forge` | Sends messages with bad signatures or another replica's ID | Rejected and counted in `bft_rejected_messages_total` |
+
+`cmd/attacker` gets a mode that injects forged consensus messages from outside the replica set.
+
+**Beyond the threshold.** With `f + 1 = 2` colluding `tamper` replicas that return the same wrong value, a client can collect `f + 1` matching wrong replies and accept them. This demonstrates that the guarantee holds only up to `f` faults.
+
+
+## 10. Observability (integration with Project 1)
+
+- `GET /metrics` on each replica (Prometheus text format):
+  - `bft_view`
+  - `bft_last_executed_seq`
+  - `bft_stable_checkpoint_seq`
+  - `bft_view_changes_total`
+  - `bft_rejected_messages_total{reason}`
+  - `bft_equivocations_detected_total`
+  - `bft_state_transfers_total`
+- Structured `BFT_EVENT` log lines (forged message, equivocation, divergent reply, view change, state transfer). Each names the replica FQSN so Wazuh can raise alerts, and the registry's `/services/locate` resolves the source.
+- The concrete alert rules and decoders are defined in TODO phase 4.
+
+
+## 11. Implementation decisions
+
+1. BFT is a **mode of `cmd/storage`** (enabled through environment configuration), not a separate service. The replica logic lives in `internal/bft`, and `cmd/storage` wires it in when BFT mode is on.
+2. `run.sh` and `test_runner.sh` **start 4 local replicas** on separate ports (`n = 4`, `f = 1`), so every local stage, the Project 1 ones included, runs against the replicated storage.

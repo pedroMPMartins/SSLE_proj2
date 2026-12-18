@@ -355,3 +355,33 @@ func TestDiscoverUnhappyPaths(t *testing.T) {
 	}
 }
 
+// TestBuildDefaultLocationReadsEnvironment verifies that the location metadata used
+// to build FQSNs is taken from SERVICE_REGION, SERVICE_ZONE, PHYSICAL_HOST and LOGICAL_ENV.
+func TestBuildDefaultLocationReadsEnvironment(t *testing.T) {
+	t.Setenv("SERVICE_REGION", "eu-test")
+	t.Setenv("SERVICE_ZONE", "zone-test")
+	t.Setenv("PHYSICAL_HOST", "vm-node-test")
+	t.Setenv("LOGICAL_ENV", "incus:ssle-custom")
+
+	loc := function.BuildDefaultLocation("storage")
+
+	if loc.Region != "eu-test" {
+		t.Errorf("Expected region 'eu-test' from SERVICE_REGION, got %q", loc.Region)
+	}
+	if loc.Zone != "zone-test" {
+		t.Errorf("Expected zone 'zone-test' from SERVICE_ZONE, got %q", loc.Zone)
+	}
+	if loc.PhysicalHost != "vm-node-test" {
+		t.Errorf("Expected physical host 'vm-node-test' from PHYSICAL_HOST, got %q", loc.PhysicalHost)
+	}
+	if loc.LogicalEnv != "incus:ssle-custom" {
+		t.Errorf("Expected logical env 'incus:ssle-custom' from LOGICAL_ENV, got %q", loc.LogicalEnv)
+	}
+
+	// Without LOGICAL_ENV, the logical location falls back to the kind-based container name
+	t.Setenv("LOGICAL_ENV", "")
+	loc = function.BuildDefaultLocation("analytics")
+	if loc.LogicalEnv != "incus:ssle-analytics" {
+		t.Errorf("Expected fallback logical env 'incus:ssle-analytics', got %q", loc.LogicalEnv)
+	}
+}

@@ -20,27 +20,27 @@
 
 ## 1. Design
 
-- [ ] Write the threat model for each fault: attacker capabilities, what is assumed trusted, and the fault threshold (`f`).
-- [ ] BFT design decisions:
-  - [ ] Choose the protocol. Simplified PBFT (pre-prepare / prepare / commit) is recommended. It needs `n = 3f + 1` replicas, so 4 replicas tolerate `f = 1`.
-  - [ ] Decide what the replicated state is: telemetry writes (`POST /store`) and reads for analytics.
-  - [ ] Decide how replicas authenticate each other: per-replica keys or mTLS, reusing `internal/function/crypto.go` and `scripts/generate_certs.sh`.
-  - [ ] Decide how clients accept a result: ingestion waits for `f + 1` matching replies, and analytics reads with a quorum.
-  - [ ] Handle leader (primary) failure: either a view change or a simplified primary rotation. Document whatever is left out.
-  - [ ] Decide what happens to the shared SQLite file: each replica gets its own database instead of the shared `DB_PATH`.
-- [ ] MTD design decisions:
-  - [ ] Choose what moves: port, IP/container, or both (port + container IP via Incus is recommended).
-  - [ ] Choose the rotation triggers:
-    - [ ] Proactive: a fixed or randomized interval.
-    - [ ] Reactive: a Prometheus or Wazuh alert. This is the Project 1 integration.
-  - [ ] Choose how legitimate clients follow the target: they rediscover the endpoint through the registry (FQSN), with re-resolution on failure.
-  - [ ] Define a grace period so in-flight requests on the old endpoint can finish (overlap window, then drain).
-  - [ ] Decide whether diversification also covers the build: randomized binary builds or alternating base images. This is optional and could be future work.
+- [x] Write the threat model for each fault: attacker capabilities, what is assumed trusted, and the fault threshold (`f`).
+- [x] BFT design decisions:
+  - [x] Choose the protocol. Simplified PBFT (pre-prepare / prepare / commit) is recommended. It needs `n = 3f + 1` replicas, so 4 replicas tolerate `f = 1`.
+  - [x] Decide what the replicated state is: telemetry writes (`POST /store`) and reads for analytics.
+  - [x] Decide how replicas authenticate each other: per-replica keys or mTLS, reusing `internal/function/crypto.go` and `scripts/generate_certs.sh`.
+  - [x] Decide how clients accept a result: ingestion waits for `f + 1` matching replies, and analytics reads with a quorum.
+  - [x] Handle leader (primary) failure: either a view change or a simplified primary rotation. Document whatever is left out.
+  - [x] Decide what happens to the shared SQLite file: each replica gets its own database instead of the shared `DB_PATH`.
+- [x] MTD design decisions:
+  - [x] Choose what moves: port, IP/container, or both (port + container IP via Incus is recommended).
+  - [x] Choose the rotation triggers:
+    - [x] Proactive: a fixed or randomized interval.
+    - [x] Reactive: a Prometheus or Wazuh alert. This is the Project 1 integration.
+  - [x] Choose how legitimate clients follow the target: they rediscover the endpoint through the registry (FQSN), with re-resolution on failure.
+  - [x] Define a grace period so in-flight requests on the old endpoint can finish (overlap window, then drain).
+  - [x] Decide whether diversification also covers the build: randomized binary builds or alternating base images. This is optional and could be future work.
 
 
 ## 2. Implementation - BFT replicated storage
 
-- [ ] Add a `cmd/storage_replica` service, or a BFT mode in `cmd/storage`, with:
+- [ ] Add a BFT mode to `cmd/storage` (replica logic in `internal/bft`), with:
   - [ ] Its own local SQLite database per replica.
   - [ ] Replica-to-replica messaging (pre-prepare / prepare / commit) with signed messages.
   - [ ] Sequence numbers, request digests and a message log.
@@ -54,6 +54,7 @@
   - [ ] Silence or crash: the replica stops responding.
   - [ ] Forged consensus messages.
 - [ ] Update `deploy.sh` and `cleanup.sh` to launch and remove 4 storage replica containers.
+- [ ] Update `run.sh` and `test_runner.sh` to start 4 local storage replicas on separate ports.
 - [ ] Unit and integration tests in `internal/` and `tests/`: commit with 1 faulty replica, failure to commit with `f + 1` faulty replicas, and rejection of forged signatures.
 
 
@@ -124,3 +125,12 @@
 - [ ] Remove stale Project 1-only artifacts that are no longer referenced.
 - [ ] Do a final run on a clean VM: `deploy.sh`, then the demo script, then `cleanup.sh`, and make sure all tests pass.
 - [ ] Submit the report, repository and video by December 31.
+
+
+## 9. Bonus (only if time allows): build diversification
+
+Not part of the core plan. The MTD design moves only the network endpoint; build diversity is future work unless there is time left.
+
+- [ ] Alternate base images across the ingestion pool (e.g. Ubuntu 22.04 and Debian 12), so an exploit tuned to one userland does not work on every rotation.
+- [ ] Randomized ingestion binary builds per pool member (e.g. varied build flags or linker padding), so the binaries differ between rotations.
+- [ ] Measure the extra build and deploy cost, and add the results to the report.
