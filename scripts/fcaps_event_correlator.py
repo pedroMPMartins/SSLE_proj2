@@ -17,6 +17,9 @@ import time
 import argparse
 import urllib.request
 import urllib.error
+import urllib.parse
+import hmac
+import hashlib
 
 # ANSI terminal colors
 RED = "\033[0;31m"
@@ -28,9 +31,26 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 
 
-def fetch_url(url, timeout=3.0):
+def discovery_headers(url, hmac_key):
+    """HMAC headers of a signed registry lookup (Project 2 registry hardening).
+
+    The registry only reveals the moving ingestion gateway to lookups signed with the sensors'
+    key: signature = HMAC-SHA256(key, "<timestamp>.GET <request URI>").
+    """
+    if not hmac_key:
+        return {}
+    parsed = urllib.parse.urlsplit(url)
+    request_uri = parsed.path + ("?" + parsed.query if parsed.query else "")
+    ts = str(int(time.time()))
+    sig = hmac.new(hmac_key.encode(), (ts + ".GET " + request_uri).encode(), hashlib.sha256).hexdigest()
+    return {"X-Signature-Timestamp": ts, "X-Signature": sig}
+
+
+def fetch_url(url, timeout=3.0, hmac_key=None):
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "SSLE-FCAPS-Engine/1.0"})
+        headers = {"User-Agent": "SSLE-FCAPS-Engine/1.0"}
+        headers.update(discovery_headers(url, hmac_key))
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="replace"), resp.status
     except urllib.error.HTTPError as e:
@@ -69,7 +89,7 @@ def parse_prometheus_metrics(text):
     return metrics
 
 
-def run_fcaps_cycle(registry_url, health_exp_url, diag_exp_url, access_log_path, target_service="ingestion"):
+def run_fcaps_cycle(registry_url, health_exp_url, diag_exp_url, access_log_path, target_service="ingestion", hmac_key=None):
     report = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "target_service": target_service,
@@ -154,7 +174,7 @@ def run_fcaps_cycle(registry_url, health_exp_url, diag_exp_url, access_log_path,
     # STAGE 2: DIAGNOSING & ISOLATING (Location Mapping & Scope Narrowing)
     # --------------------------------------------------------------------------
     print(f"{BLUE}{BOLD}[Stage 2: Diagnosing & Isolating]{RESET} Narrowing scope via hierarchical location...")
-    locate_raw, l_status = fetch_url(f"{registry_url}/services/locate/{target_service}")
+    locate_raw, l_status = fetch_url(f"{registry_url}/services/locate/{target_service}", hmac_key=hmac_key)
     location_data = {}
     if l_status == 200:
         try:
@@ -361,6 +381,8 @@ def main():
     parser.add_argument("--access-log", default="/var/log/ssle/ingestion_access.log", help="Path to Ingestion Access Log")
     parser.add_argument("--service", default="ingestion", help="Target service name to evaluate")
     parser.add_argument("--json", action="store_true", help="Output full report as JSON to stdout")
+    parser.add_argument("--hmac-key", default=os.environ.get("HMAC_SECRET_KEY"),
+                        help="Sensors' HMAC key, to sign the registry lookup of the moving ingestion gateway")
 
     args = parser.parse_args()
 
@@ -369,7 +391,8 @@ def main():
         health_exp_url=args.health_exp,
         diag_exp_url=args.diag_exp,
         access_log_path=args.access_log,
-        target_service=args.service
+        target_service=args.service,
+        hmac_key=args.hmac_key
     )
 
     if args.json:

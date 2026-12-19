@@ -37,6 +37,7 @@ type HealthSample struct {
 var (
 	registryURL   = getEnv("REGISTRY_URL", "http://localhost:5050")
 	port          = getEnv("PORT", "8000")
+	discoveryKey  = []byte(os.Getenv("HMAC_SECRET_KEY"))
 	checkInterval = 3 * time.Second
 
 	httpClient = &http.Client{
@@ -64,7 +65,9 @@ var fallbackServices = []TargetService{
 
 func discoverTargets() []TargetService {
 	servicesEndpoint := strings.TrimSuffix(registryURL, "/") + "/services"
-	resp, err := httpClient.Get(servicesEndpoint)
+	// The lookup is signed with the sensors' HMAC key so that the registry also returns the
+	// current (moving) ingestion endpoint, which it hides from unsigned lookups.
+	resp, err := function.SignedGet(httpClient, servicesEndpoint, discoveryKey)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return fallbackServices
 	}

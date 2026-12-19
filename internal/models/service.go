@@ -131,6 +131,16 @@ func (s *Service) LocateIncidentDetails() map[string]any {
 		"zone":                  s.Location.Zone,
 		"region":                s.Location.Region,
 		"administrative_domain": fmt.Sprintf("%s/%s", s.Location.Region, s.Location.Zone),
-		"remediation_hint":      fmt.Sprintf("To inspect container: incus exec %s -- journalctl -u ssle-%s -n 50", strings.TrimPrefix(s.Location.LogicalEnv, "incus:"), s.Kind),
+		"remediation_hint":      s.remediationHint(),
 	}
+}
+
+// remediationHint tells an operator how to inspect the service's logs. MTD-managed ingestion
+// instances run as transient units named ssle-ingestion-mtd-<port>, hence the unit pattern.
+func (s *Service) remediationHint() string {
+	unit := "ssle-" + s.Kind
+	if s.Kind == "ingestion" {
+		unit = "'ssle-ingestion*'"
+	}
+	return fmt.Sprintf("To inspect container: incus exec %s -- journalctl -u %s -n 50", strings.TrimPrefix(s.Location.LogicalEnv, "incus:"), unit)
 }

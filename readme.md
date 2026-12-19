@@ -27,12 +27,13 @@ This is the system developed for the second project of the SSLE course (Security
 - **[build_binaries.sh](build_binaries.sh)**: build script compiling all static Go binaries into the `./bin/` directory.
 
 - **cmd**: Go source code for all system microservices, exporters, and attacker simulation tools.
-  - **[cmd/registry](cmd/registry)**: Service Registry with Hierarchical FQSN, locality-aware discovery, and rapid incident localization.
-  - **[cmd/ingestion](cmd/ingestion)**: IoT data ingestion gateway with rate limiting, input bounds checking, Shellshock header filtering, and HMAC-SHA256 signature verification.
+  - **[cmd/registry](cmd/registry)**: Service Registry with Hierarchical FQSN, locality-aware discovery, and rapid incident localization. With `BFT_CONFIG` or `MTD_PUBLIC_KEY` set it is hardened: Ed25519-signed writes for ingestion and storage replicas, and HMAC-signed discovery of the ingestion gateway.
+  - **[cmd/ingestion](cmd/ingestion)**: IoT data ingestion gateway with rate limiting, input bounds checking, Shellshock header filtering, and HMAC-SHA256 signature verification. With `MTD_MANAGED=true` it leaves registration to the MTD controller.
+  - **[cmd/mtd_controller](cmd/mtd_controller)**: Moving Target Defense controller. Moves the ingestion gateway to a new pool member and port on a randomized timer or on Alertmanager and Wazuh triggers, and moves its registry entry with signed writes.
   - **[cmd/storage](cmd/storage)**: SQLite persistent storage service for telemetry data. With `BFT_CONFIG` set it runs as one replica of the Byzantine fault tolerant storage, with its own database.
   - **[cmd/analytics](cmd/analytics)**: analytics worker calculating aggregate temperature statistics.
-  - **[cmd/temperature](cmd/temperature)**: simulated IoT edge temperature sensor emitting HMAC-signed readings.
-  - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering, forged BFT consensus messages).
+  - **[cmd/temperature](cmd/temperature)**: simulated IoT edge temperature sensor emitting HMAC-signed readings. Finds the moving gateway through signed registry lookups and re-resolves it when it disappears.
+  - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering, forged BFT consensus messages, MTD reconnaissance, stale-endpoint attack, rogue registry updates).
   - **[cmd/bft_keygen](cmd/bft_keygen)**: generates the static BFT membership (`bft_config.json`) and the Ed25519 keys of the storage replicas and clients.
   - **[cmd/health_exporter](cmd/health_exporter)**: Prometheus exporter exposing service health states with physical and logical location labels.
   - **[cmd/diagnostics_exporter](cmd/diagnostics_exporter)**: Prometheus exporter tracking requests per second and CPU usage.
@@ -41,6 +42,8 @@ This is the system developed for the second project of the SSLE course (Security
 - **internal**: internal Go modules shared across services.
   - **[internal/models](internal/models)**: data models for telemetry payloads, service metadata, and hierarchical location (FQSN).
   - **[internal/function](internal/function)**: locality-aware service discovery algorithms and routing logic.
+  - **[internal/registry](internal/registry)**: registry handlers and the Project 2 hardening (signed writes, replica key binding, concealed discovery).
+  - **[internal/mtd](internal/mtd)**: MTD controller (rotation procedure, proactive and reactive triggers, HTTP API, Prometheus metrics) and its local and Incus backends.
   - **[internal/bft](internal/bft)**: simplified PBFT replica (signed consensus messages, view change, checkpoints, state transfer, Byzantine test modes) and the client library used by ingestion (writes) and analytics (snapshot reads).
 
 - **monitoring**: observability and SIEM configuration files.

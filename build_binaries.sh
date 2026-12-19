@@ -14,6 +14,7 @@ CGO_ENABLED=0 go build -o bin/health_exporter ./cmd/health_exporter
 CGO_ENABLED=0 go build -o bin/diagnostics_exporter ./cmd/diagnostics_exporter
 CGO_ENABLED=0 go build -o bin/pushgateway_publisher ./cmd/pushgateway_publisher
 CGO_ENABLED=0 go build -o bin/bft_keygen ./cmd/bft_keygen
+CGO_ENABLED=0 go build -o bin/mtd_controller ./cmd/mtd_controller
 
 echo "==> Build complete:"
 ls -lh bin/

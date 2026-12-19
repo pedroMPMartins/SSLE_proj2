@@ -88,7 +88,13 @@ func runBFTMode(regEndpoint string) {
 	replica.Start()
 	defer replica.Stop()
 
-	go function.RegisterServiceWithRetry(svc, regEndpoint)
+	// storage-replica is a protected kind in the registry: the replica signs its own
+	// registration with its BFT key, and the registry only accepts it for this replica ID.
+	go function.RegisterSignedWithRetry(svc, &function.RegistryWriter{
+		RegistryURL: regEndpoint,
+		KeyID:       replicaID,
+		PrivateKey:  priv,
+	})
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {

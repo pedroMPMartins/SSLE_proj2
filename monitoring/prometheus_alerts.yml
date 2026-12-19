@@ -64,3 +64,26 @@ groups:
         annotations:
           summary: "Abnormal request rate surge on {{ $labels.service }}"
           description: "Traffic reached {{ $value }} req/s. Trigger FCAPS event correlation engine to identify attacker IP."
+
+  # Project 2: Moving Target Defense reactive trigger. These alerts carry the labels
+  # service="ingestion" and instance="<host:port>"; Alertmanager sends them to the MTD
+  # controller, which rotates the gateway if the instance is still the active endpoint.
+  - name: ssle_mtd_reactive_triggers
+    rules:
+      # 6. Flood on the gateway: many requests throttled by the rate limiter, or a raw request
+      #    rate far above what the sensors send.
+      - alert: IngestionRequestFlood
+        expr: |
+          sum by (service, instance) (rate(ingestion_requests_total{code="429"}[30s])) > 2
+            or
+          sum by (service, instance) (rate(ingestion_requests_total[30s])) > 30
+        for: 10s
+        labels:
+          severity: critical
+          tier: traffic
+          fcaps_stage: detecting
+          mtd_trigger: "true"
+        annotations:
+          summary: "Request flood on the ingestion gateway {{ $labels.instance }}"
+          description: "Throttled or total request rate is {{ $value | printf \"%.1f\" }} req/s. The MTD controller moves the gateway to a new endpoint."
+

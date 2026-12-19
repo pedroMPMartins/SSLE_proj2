@@ -24,7 +24,10 @@ NC='\033[0m' # No Color
 # Configuration & Ports
 # ------------------------------------------------------------------------------
 PORT_REGISTRY="5050"
-PORT_INGESTION="5001"
+# The ingestion gateway has no fixed port: the MTD controller moves it within this range
+PORT_MTD_CONTROLLER="7070"
+MTD_PORT_MIN="20000"
+MTD_PORT_MAX="60000"
 # BFT storage replicas r1..r4 (n = 4, f = 1), one local process and database each
 REPLICA_PORTS=("5011" "5012" "5013" "5014")
 PORT_ANALYTICS="5003"
@@ -33,7 +36,8 @@ PORT_HEALTH_EXP="8000"
 PORT_DIAG_EXP="8001"
 
 REGISTRY_URL="http://127.0.0.1:${PORT_REGISTRY}"
-INGESTION_URL="http://127.0.0.1:${PORT_INGESTION}"
+MTD_CONTROLLER_URL="http://127.0.0.1:${PORT_MTD_CONTROLLER}"
+INGESTION_URL="" # resolved through a signed registry lookup (current_ingestion_url)
 REPLICA_URLS=()
 for p in "${REPLICA_PORTS[@]}"; do
     REPLICA_URLS+=("http://127.0.0.1:${p}")
@@ -48,6 +52,8 @@ ACCESS_LOG_PATH="${DEMO_DIR}/ingestion_access.log"
 REGISTRY_ACCESS_LOG_PATH="${DEMO_DIR}/registry_access.log"
 STORAGE_ACCESS_LOG_PATH="${DEMO_DIR}/storage_access.log"
 BFT_KEY_DIR="${DEMO_DIR}/bft_keys"
+MTD_DIR="${DEMO_DIR}/mtd"
+MTD_TRIGGER_TOKEN="ssle-demo-mtd-trigger-token"
 ANALYTICS_ACCESS_LOG_PATH="${DEMO_DIR}/analytics_access.log"
 HMAC_SECRET="ssle-demo-shared-secret-key-32b"
 ADMIN_TOKEN="ssle-admin-secret-token-2026"
@@ -104,6 +110,39 @@ log_metric() {
     echo -e " ${CYAN}[METRIC]${NC} $1"
 }
 
+# signed_registry_get <path>: registry lookup signed with the sensors' HMAC key. The registry
+# only reveals the moving ingestion gateway to signed lookups (Project 2 registry hardening).
+signed_registry_get() {
+    local path="$1"
+    local headers
+    headers=$(python3 -c "
+import hmac, hashlib, time, sys
+ts = str(int(time.time()))
+sig = hmac.new(sys.argv[1].encode(), (ts + '.GET ' + sys.argv[2]).encode(), hashlib.sha256).hexdigest()
+print(ts, sig)
+" "$HMAC_SECRET" "$path")
+    curl -s -m 3 -H "X-Signature-Timestamp: ${headers%% *}" -H "X-Signature: ${headers##* }" "${REGISTRY_URL}${path}"
+}
+
+# current_ingestion_url: the current endpoint of the moving gateway, as a sensor sees it
+current_ingestion_url() {
+    signed_registry_get "/services/ingestion" | jq -r '.[0].url // empty' 2>/dev/null
+}
+
+# refresh_ingestion_url: re-resolves INGESTION_URL before a stage that talks to the gateway
+refresh_ingestion_url() {
+    local url=""
+    for _ in {1..20}; do
+        url=$(current_ingestion_url)
+        if [ -n "$url" ]; then
+            break
+        fi
+        sleep 0.5
+    done
+    INGESTION_URL="$url"
+    log_info "Moving ingestion gateway currently at ${CYAN}${INGESTION_URL:-<not found>}${NC} (signed registry lookup)"
+}
+
 # ------------------------------------------------------------------------------
 # CLI Argument Parsing
 # ------------------------------------------------------------------------------
@@ -124,6 +163,9 @@ for arg in "$@"; do
             echo ""
             echo "Options:"
             echo "  -k, --keep-alive        Keep all 7 microservices running after the demo for live inspection"
+            echo ""
+            echo "The ingestion gateway runs under the MTD controller (local backend): it moves to a"
+            echo "random port every MTD_INTERVAL_SECS (default 60) +/- MTD_JITTER_SECS (default 20)."
             echo "  -a, --auto              Run full demo automatically without interactive prompt at the end"
             echo "  -h, --help              Show this help message and exit"
             exit 0
@@ -139,15 +181,16 @@ cleanup() {
     echo ""
     log_info "Initiating graceful shutdown of all demonstration services..."
 
-    # Terminate tracked background PIDs
+    # Terminate tracked background PIDs (the MTD controller stops its ingestion instances)
     for pid in "${TRACKED_PIDS[@]}"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
         fi
     done
+    sleep 1
 
     # Purge ports idempotently
-    for p in "$PORT_REGISTRY" "$PORT_INGESTION" "${REPLICA_PORTS[@]}" "$PORT_ANALYTICS" \
+    for p in "$PORT_REGISTRY" "$PORT_MTD_CONTROLLER" "${REPLICA_PORTS[@]}" "$PORT_ANALYTICS" \
              "$PORT_TEMPERATURE" "$PORT_HEALTH_EXP" "$PORT_DIAG_EXP"; do
         if command -v fuser &>/dev/null; then
             fuser -k -s "${p}/tcp" 2>/dev/null || true
@@ -176,10 +219,11 @@ done
 
 # Prepare clean workspace
 mkdir -p "$DEMO_DIR"
-rm -rf "${DEMO_DIR}"/*.log "${DEMO_DIR}"/replica_r*.db "$BFT_KEY_DIR" 2>/dev/null || true
+rm -rf "${DEMO_DIR}"/*.log "${DEMO_DIR}"/replica_r*.db "$BFT_KEY_DIR" "$MTD_DIR" 2>/dev/null || true
+mkdir -p "$MTD_DIR"
 
 # Purge any stale processes on our target ports
-for p in "$PORT_REGISTRY" "$PORT_INGESTION" "${REPLICA_PORTS[@]}" "$PORT_ANALYTICS" \
+for p in "$PORT_REGISTRY" "$PORT_MTD_CONTROLLER" "${REPLICA_PORTS[@]}" "$PORT_ANALYTICS" \
          "$PORT_TEMPERATURE" "$PORT_HEALTH_EXP" "$PORT_DIAG_EXP"; do
     if command -v fuser &>/dev/null; then
         fuser -k -s "${p}/tcp" 2>/dev/null || true
@@ -188,11 +232,11 @@ done
 
 # Compile binaries if needed
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ]; then
+if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ] || [ ! -f "./bin/mtd_controller" ]; then
     ./build_binaries.sh >/dev/null 2>&1 || {
         log_info "Compiling binaries via go build..."
         mkdir -p ./bin
-        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen; do
+        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen mtd_controller; do
             go build -o "./bin/$s" "./cmd/$s"
         done
     }
@@ -204,9 +248,19 @@ log_success "All binaries compiled and ready for execution."
 # ------------------------------------------------------------------------------
 print_stage "1/9" "Provisioning Entire Infrastructure & Security Layers"
 
-log_info "Starting [1/7] Service Registry on :${PORT_REGISTRY} (Token Protected & SIEM Monitored)..."
+log_info "Generating BFT membership (static replica set and Ed25519 keys) in ${BFT_KEY_DIR}..."
+REPLICA_URL_LIST=$(IFS=,; echo "${REPLICA_URLS[*]}")
+./bin/bft_keygen -urls "$REPLICA_URL_LIST" -clients ingestion -out "$BFT_KEY_DIR" > "${DEMO_DIR}/bft_keygen.log" 2>&1
+
+log_info "Generating the MTD controller key in ${MTD_DIR}..."
+./bin/mtd_controller -keygen -out "$MTD_DIR" > /dev/null
+
+log_info "Starting [1/7] Service Registry on :${PORT_REGISTRY} (Token Protected, Signed Writes & Discovery, SIEM Monitored)..."
 PORT="${PORT_REGISTRY}" \
 ADMIN_TOKEN="${ADMIN_TOKEN}" \
+BFT_CONFIG="${BFT_KEY_DIR}/bft_config.json" \
+MTD_PUBLIC_KEY="${MTD_DIR}/mtd_controller.pub" \
+DISCOVERY_HMAC_KEY="${HMAC_SECRET}" \
 ACCESS_LOG_PATH="${REGISTRY_ACCESS_LOG_PATH}" \
 ENABLE_RATE_LIMIT="true" \
 RATE_LIMIT_RPS="30.0" \
@@ -215,10 +269,6 @@ REG_PID=$!
 TRACKED_PIDS+=($REG_PID)
 
 sleep 0.5
-
-log_info "Generating BFT membership (static replica set and Ed25519 keys) in ${BFT_KEY_DIR}..."
-REPLICA_URL_LIST=$(IFS=,; echo "${REPLICA_URLS[*]}")
-./bin/bft_keygen -urls "$REPLICA_URL_LIST" -clients ingestion -out "$BFT_KEY_DIR" > "${DEMO_DIR}/bft_keygen.log" 2>&1
 
 REPLICA_PIDS=()
 for i in "${!REPLICA_PORTS[@]}"; do
@@ -242,25 +292,41 @@ done
 
 sleep 0.5
 
-log_info "Starting [3/7] Ingestion Gateway on :${PORT_INGESTION} (Hardened, Monitored & BFT Client)..."
-PORT="${PORT_INGESTION}" \
-SERVICE_URL="${INGESTION_URL}" \
+log_info "Starting [3/7] Ingestion Gateway under the MTD Controller (:${PORT_MTD_CONTROLLER}, moving port ${MTD_PORT_MIN}-${MTD_PORT_MAX}, Hardened & BFT Client)..."
+# Settings shared by every ingestion instance; the controller adds the per-instance endpoint
+cat > "${MTD_DIR}/ingestion.env" << ENVEOF
+REGISTRY_URL=${REGISTRY_URL}
+BFT_CONFIG=${BFT_KEY_DIR}/bft_config.json
+BFT_CLIENT_ID=ingestion
+BFT_PRIVATE_KEY=${BFT_KEY_DIR}/ingestion.key
+ACCESS_LOG_PATH=${ACCESS_LOG_PATH}
+ENABLE_RATE_LIMIT=true
+RATE_LIMIT_RPS=5.0
+ENABLE_INPUT_VALIDATION=true
+MIN_TEMP=-50.0
+MAX_TEMP=100.0
+BLOCKED_DEVICES=malicious-bot-99
+ENABLE_SHELLSHOCK_DEFENSE=true
+ENABLE_HMAC_VERIFICATION=true
+HMAC_SECRET_KEY=${HMAC_SECRET}
+MAX_TIMESTAMP_DRIFT_SECS=10
+MTD_DRAIN_SECS=5
+ENVEOF
+PORT="${PORT_MTD_CONTROLLER}" \
+MTD_LISTEN_ADDR="127.0.0.1" \
+MTD_BACKEND="local" \
+MTD_INGESTION_BINARY="./bin/ingestion" \
+MTD_INGESTION_ENV_FILE="${MTD_DIR}/ingestion.env" \
+MTD_LOG_DIR="${MTD_DIR}" \
 REGISTRY_URL="${REGISTRY_URL}" \
-BFT_CONFIG="${BFT_KEY_DIR}/bft_config.json" \
-BFT_CLIENT_ID="ingestion" \
-BFT_PRIVATE_KEY="${BFT_KEY_DIR}/ingestion.key" \
-ACCESS_LOG_PATH="${ACCESS_LOG_PATH}" \
-ENABLE_RATE_LIMIT="true" \
-RATE_LIMIT_RPS="5.0" \
-ENABLE_INPUT_VALIDATION="true" \
-MIN_TEMP="-50.0" \
-MAX_TEMP="100.0" \
-BLOCKED_DEVICES="malicious-bot-99" \
-ENABLE_SHELLSHOCK_DEFENSE="true" \
-ENABLE_HMAC_VERIFICATION="true" \
-HMAC_SECRET_KEY="${HMAC_SECRET}" \
-MAX_TIMESTAMP_DRIFT_SECS="10" \
-./bin/ingestion > "${DEMO_DIR}/ingestion.log" 2>&1 &
+MTD_PRIVATE_KEY="${MTD_DIR}/mtd_controller.key" \
+MTD_TRIGGER_TOKEN="${MTD_TRIGGER_TOKEN}" \
+MTD_PORT_MIN="${MTD_PORT_MIN}" \
+MTD_PORT_MAX="${MTD_PORT_MAX}" \
+MTD_INTERVAL_SECS="${MTD_INTERVAL_SECS:-60}" \
+MTD_JITTER_SECS="${MTD_JITTER_SECS:-20}" \
+MTD_EVENT_LOG="${DEMO_DIR}/mtd_events.log" \
+./bin/mtd_controller > "${DEMO_DIR}/mtd_controller.log" 2>&1 &
 INGEST_PID=$!
 TRACKED_PIDS+=($INGEST_PID)
 
@@ -284,8 +350,8 @@ log_info "Starting [5/7] Edge Temperature Sensor on :${PORT_TEMPERATURE} (HMAC S
 PORT="${PORT_TEMPERATURE}" \
 SERVICE_URL="${TEMPERATURE_URL}" \
 REGISTRY_URL="${REGISTRY_URL}" \
-INGEST_URL="${INGESTION_URL}" \
 HMAC_SECRET_KEY="${HMAC_SECRET}" \
+INGEST_CACHE_TTL_SECS="8" \
 ./bin/temperature > "${DEMO_DIR}/temperature.log" 2>&1 &
 TEMP_PID=$!
 TRACKED_PIDS+=($TEMP_PID)
@@ -295,6 +361,7 @@ sleep 0.5
 log_info "Starting [6/7] Prometheus Health Exporter on :${PORT_HEALTH_EXP} (Location Labels)..."
 PORT="${PORT_HEALTH_EXP}" \
 REGISTRY_URL="${REGISTRY_URL}" \
+HMAC_SECRET_KEY="${HMAC_SECRET}" \
 ./bin/health_exporter > "${DEMO_DIR}/health_exporter.log" 2>&1 &
 HEALTH_EXP_PID=$!
 TRACKED_PIDS+=($HEALTH_EXP_PID)
@@ -303,13 +370,23 @@ sleep 0.5
 
 log_info "Starting [7/7] Diagnostics Exporter on :${PORT_DIAG_EXP} (Telemetry Profiler)..."
 PORT="${PORT_DIAG_EXP}" \
+REGISTRY_URL="${REGISTRY_URL}" \
+HMAC_SECRET_KEY="${HMAC_SECRET}" \
 ./bin/diagnostics_exporter > "${DEMO_DIR}/diagnostics_exporter.log" 2>&1 &
 DIAG_EXP_PID=$!
 TRACKED_PIDS+=($DIAG_EXP_PID)
 
-# Wait for healthy response across all endpoints
+# Wait for the first gateway instance, then for healthy responses across all endpoints
+log_info "Waiting for the MTD controller to start the first ingestion instance..."
+refresh_ingestion_url
+if [ -z "$INGESTION_URL" ]; then
+    echo -e "   ${RED}✗${NC} The MTD controller did not register an ingestion instance (see ${DEMO_DIR}/mtd_controller.log)!"
+    exit 1
+fi
+
 log_info "Verifying health probes across all services..."
 PROBES=(
+    "MTD-Controller:${MTD_CONTROLLER_URL}/health"
     "Registry:${REGISTRY_URL}/health"
     "Storage-r1:${REPLICA_URLS[0]}/health"
     "Storage-r2:${REPLICA_URLS[1]}/health"
@@ -348,7 +425,7 @@ printf "%-18s | %-6s | %-24s | %-12s\n" "1. Registry" "$REG_PID" "$REGISTRY_URL"
 for i in "${!REPLICA_PORTS[@]}"; do
     printf "%-18s | %-6s | %-24s | %-12s\n" "2. Storage r$((i + 1))" "${REPLICA_PIDS[$i]}" "${REPLICA_URLS[$i]}" "RUNNING (200)"
 done
-printf "%-18s | %-6s | %-24s | %-12s\n" "3. Ingestion" "$INGEST_PID" "$INGESTION_URL" "RUNNING (200)"
+printf "%-18s | %-6s | %-24s | %-12s\n" "3. Ingestion (MTD)" "$INGEST_PID" "$INGESTION_URL" "MOVING (200)"
 printf "%-18s | %-6s | %-24s | %-12s\n" "4. Analytics" "$ANALYTICS_PID" "$ANALYTICS_URL" "RUNNING (200)"
 printf "%-18s | %-6s | %-24s | %-12s\n" "5. Temperature" "$TEMP_PID" "$TEMPERATURE_URL" "RUNNING (200)"
 printf "%-18s | %-6s | %-24s | %-12s\n" "6. Health-Exporter" "$HEALTH_EXP_PID" "$HEALTH_EXP_URL" "EXPORTING"
@@ -374,8 +451,13 @@ MATCHED_COUNT=$(curl -s "${REGISTRY_URL}/services?region=pt-aveiro&zone=lab-ssle
 echo -e "   ${GREEN}✓${NC} Matching instances found in pt-aveiro/lab-ssle: ${BOLD}${MATCHED_COUNT}${NC}"
 
 echo ""
-log_info "Demonstrating Rapid Incident Localization Endpoint (GET /services/locate/ingestion)..."
-LOCATE_DATA=$(curl -s "${REGISTRY_URL}/services/locate/ingestion")
+log_info "Registry hardening: an unsigned lookup of the moving gateway (GET /services/ingestion) is refused..."
+UNSIGNED_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${REGISTRY_URL}/services/ingestion")
+echo -e "   ${GREEN}✓${NC} Unsigned discovery of the ingestion gateway: ${BOLD}HTTP ${UNSIGNED_CODE}${NC} (attackers must scan for it)"
+
+echo ""
+log_info "Demonstrating Rapid Incident Localization Endpoint (signed GET /services/locate/ingestion)..."
+LOCATE_DATA=$(signed_registry_get "/services/locate/ingestion")
 echo -e "${CYAN}$(echo "$LOCATE_DATA" | jq .incident 2>/dev/null || echo "$LOCATE_DATA")${NC}"
 log_success "Incident source instantly resolved to physical machine and logical container environment."
 
@@ -396,6 +478,7 @@ log_success "Telemetry successfully ingested, cryptographically verified, ordere
 # STAGE 4: Threat 1 — Shellshock Command Injection & SIEM Logging
 # ------------------------------------------------------------------------------
 print_stage "4/9" "Threat 1: Web Exploitation & Command Injection (Shellshock CVE-2014-6271)"
+refresh_ingestion_url
 
 log_info "Adversary Vector: Injecting Bash function payload into HTTP User-Agent header..."
 SHELLSHOCK_PROBE='() { :; }; /bin/cat /etc/passwd'
@@ -425,6 +508,7 @@ fi
 # STAGE 5: Threat 2 — Massive Denial-of-Service Flood & Target Hardening
 # ------------------------------------------------------------------------------
 print_stage "5/9" "Threat 2: Massive Denial-of-Service Disruptions & Botnets"
+refresh_ingestion_url
 
 log_info "Adversary Vector: High-concurrency burst flood attempting resource exhaustion..."
 THROTTLED=0
@@ -465,6 +549,7 @@ sleep 1.5
 # STAGE 6: Threat 3 — Route & Signals Hijacking (MitM Payload Tampering)
 # ------------------------------------------------------------------------------
 print_stage "6/9" "Threat 3: Route & Signals Hijacking / Man-in-the-Middle (MitM)"
+refresh_ingestion_url
 
 log_info "Adversary Vector: Intercepting telemetry and altering payload bytes in transit..."
 ORIGINAL_BODY='{"device_id":"sensor-edge-01","temperature":22.0}'
@@ -549,6 +634,7 @@ print_stage "8/9" "FCAPS Fault Management & Event Correlation Engine"
 log_info "Executing 5-Stage FCAPS correlation across operational metrics and security logs..."
 python3 ./scripts/fcaps_event_correlator.py \
     --registry "${REGISTRY_URL}" \
+    --hmac-key "${HMAC_SECRET}" \
     --health-exp "${HEALTH_EXP_URL}" \
     --diag-exp "${DIAG_EXP_URL}" \
     --access-log "${ACCESS_LOG_PATH}" \
@@ -559,6 +645,7 @@ python3 ./scripts/fcaps_event_correlator.py \
 # ------------------------------------------------------------------------------
 print_stage "9/9" "Quantitative Scalability & Bandwidth Optimization"
 
+refresh_ingestion_url
 log_info "Executing scalability benchmark suite (N=10..500) and bandwidth model..."
 bash ./scripts/run_scalability_benchmark.sh "${REGISTRY_URL}" "${INGESTION_URL}"
 
@@ -596,7 +683,8 @@ fi
 if [ "$KEEP_ALIVE" = true ]; then
     echo -e "\n${GREEN}${BOLD}[ACTIVE] Infrastructure remains RUNNING for live inspection!${NC}"
     echo -e "  - Registry:         ${CYAN}${REGISTRY_URL}${NC}"
-    echo -e "  - Ingestion:        ${CYAN}${INGESTION_URL}${NC}"
+    echo -e "  - Ingestion (MTD):  ${CYAN}curl -H 'Authorization: Bearer ${MTD_TRIGGER_TOKEN}' ${MTD_CONTROLLER_URL}/status${NC}"
+    echo -e "  - Manual rotation:  ${CYAN}curl -X POST -H 'Authorization: Bearer ${MTD_TRIGGER_TOKEN}' ${MTD_CONTROLLER_URL}/rotate${NC}"
     echo -e "  - Analytics:        ${CYAN}${ANALYTICS_URL}${NC}"
     echo -e "  - Storage replicas: ${CYAN}${REPLICA_URLS[*]}${NC}"
     echo -e "  - Health Exporter:  ${CYAN}${HEALTH_EXP_URL}/metrics${NC}"

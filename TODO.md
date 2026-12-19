@@ -60,19 +60,19 @@
 
 ## 3. Implementation - MTD on the ingestion gateway
 
-- [ ] Add an MTD controller (e.g. `cmd/mtd_controller`) that:
-  - [ ] Starts a new ingestion instance on a new port, container or IP.
-  - [ ] Registers the new endpoint in the registry and deregisters the old one after the grace period.
-  - [ ] Supports both proactive (timer) and reactive (alert webhook) triggers.
-  - [ ] Logs every rotation (old endpoint, new endpoint, trigger, timestamp) for Wazuh and Prometheus.
-- [ ] Update `cmd/temperature` (and any other client) to resolve ingestion through the registry and retry or re-resolve when the endpoint disappears.
-- [ ] Protect the registry against rogue updates. Only the MTD controller may move ingestion endpoints (authenticated register/deregister), so the registry cannot be used to redirect traffic. This links to Project 1's rogue-deregistration attack.
-- [ ] Integrate with Project 1:
-  - [ ] Add an Alertmanager or webhook receiver so that Prometheus alerts (e.g. a DDoS rate alert) trigger a rotation.
-  - [ ] Add a Wazuh active-response script (e.g. on rules 100105-100108) that triggers a rotation.
-- [ ] Add reconnaissance and attack modes to `cmd/attacker`: scan once, then keep attacking the stale endpoint, to show the attack loses its target.
-- [ ] Update `deploy.sh` and `cleanup.sh` for the controller and the rotating ingestion containers.
-- [ ] Tests: rotation keeps legitimate traffic flowing (no or minimal lost readings), the old endpoint is closed, and unauthenticated registry updates are rejected.
+- [x] Add an MTD controller (e.g. `cmd/mtd_controller`) that:
+  - [x] Starts a new ingestion instance on a new port, container or IP.
+  - [x] Registers the new endpoint in the registry and deregisters the old one after the grace period.
+  - [x] Supports both proactive (timer) and reactive (alert webhook) triggers.
+  - [x] Logs every rotation (old endpoint, new endpoint, trigger, timestamp) for Wazuh and Prometheus.
+- [x] Update `cmd/temperature` (and any other client) to resolve ingestion through the registry and retry or re-resolve when the endpoint disappears.
+- [x] Protect the registry against rogue updates. Only the MTD controller may move ingestion endpoints (authenticated register/deregister), so the registry cannot be used to redirect traffic. This links to Project 1's rogue-deregistration attack.
+- [x] Integrate with Project 1:
+  - [x] Add an Alertmanager or webhook receiver so that Prometheus alerts (e.g. a DDoS rate alert) trigger a rotation.
+  - [x] Add a Wazuh active-response script (e.g. on rules 100105-100108) that triggers a rotation.
+- [x] Add reconnaissance and attack modes to `cmd/attacker`: scan once, then keep attacking the stale endpoint, to show the attack loses its target.
+- [x] Update `deploy.sh` and `cleanup.sh` for the controller and the rotating ingestion containers.
+- [x] Tests: rotation keeps legitimate traffic flowing (no or minimal lost readings), the old endpoint is closed, and unauthenticated registry updates are rejected.
 
 
 ## 4. Monitoring and integration (bonus)

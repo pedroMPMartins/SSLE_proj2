@@ -2,7 +2,7 @@
 
 **Fault tolerated:** Diversification - Moving Target Defense (MTD)
 **Protected component:** ingestion gateway (`cmd/ingestion`), the only internet-facing service
-**Status:** design agreed, not yet implemented
+**Status:** design agreed, implemented (see section 11 for the implementation decisions)
 
 
 ## 1. Goal
@@ -185,3 +185,49 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
 - **Fast re-scanning.** An attacker who re-scans faster than `T` still finds the gateway; MTD raises the attacker's cost but does not eliminate it.
 - **Single active instance.** With one active instance, the controller and the pool are availability bottlenecks. Several active instances behind discovery would be the next step.
 - **Compromised sensors.** A compromised sensor can resolve the current endpoint, since it holds the discovery key.
+
+
+## 11. Implementation decisions
+
+Choices made while implementing the design, where it left room or where the code differs from a literal reading.
+
+- **Code layout.**
+  - `cmd/mtd_controller` and `internal/mtd`: the controller, its HTTP API and its backends.
+  - `internal/registry`: the registry logic, moved out of `cmd/registry` so it can be unit tested.
+  - `internal/function/registry_auth.go`: signing and verification helpers shared by the controller, the replicas and the clients.
+- **Backends.**
+  - `incus` (deployment): each instance is a transient systemd unit `ssle-ingestion-mtd-<port>` inside a pool container `ssle-ingestion-pN`, started with `systemd-run` and the shared settings in `/etc/ssle/ingestion.env`.
+  - `local` (`run.sh`, `test_runner.sh`): child processes on 127.0.0.1. Only the port moves; the pool members are logical names.
+- **Rotation.**
+  - A new instance must answer `/health` with status UP and its own `service_id` before it is registered.
+  - A failed attempt is retried on another member and port, up to three times. If every attempt fails, the current endpoint stays in place.
+  - The old instance is deregistered immediately, serves for the overlap window (10 s), and is then stopped with SIGTERM and a 5 s drain.
+  - A rotation that starts while an older instance is still draining retires that instance at once, so at most two instances run.
+- **Triggers.**
+  - Reactive triggers have a 15 s cooldown. Triggers that arrive during a rotation or within the cooldown are suppressed and counted.
+  - Alerts about an endpoint that is no longer active (a stale target) are ignored, so an attacker who keeps hitting a retired endpoint cannot cause a rotation storm.
+  - The Wazuh trigger accepts rules 100100, 100101, 100102, 100104, 100106 and 100108, and only from the agent of the active pool member.
+- **Prometheus signal.**
+  - Ingestion exports `ingestion_requests_total{code,path}`.
+  - Prometheus finds the moving instances through `http_sd` served by the controller (`/sd`, bearer token).
+  - Alert `IngestionRequestFlood`: more than 2 rejected (429) requests/s or more than 30 requests/s for 10 s.
+- **Registry protection.**
+  - Protected kinds: `ingestion` and `storage-replica`. Kind matching ignores case, so `INGESTION` cannot bypass the check.
+  - Storage replicas sign their own registrations with their BFT Ed25519 keys, and a replica key may only write its own entry.
+  - The Project 1 admin token no longer deregisters protected entries.
+  - An ID owned by one kind cannot be re-registered as another kind.
+  - Without a configured key, protected writes are refused (fail closed).
+- **Concealed discovery.**
+  - Only `ingestion` is concealed. Unsigned lookups of it (by kind, in the catalog, or by locate) are refused or filtered.
+  - Every other service stays visible, so the Project 1 location features keep working.
+- **Clients.**
+  - Clients cache the endpoint for 8 s, less than the overlap window.
+  - On a transport error, 502 or 503 they re-resolve and retry once.
+  - A 504 from the BFT layer is not retried, because the write may already be ordered and a retry would duplicate it.
+- **Attacker.** The attacker runs from the host and is not copied into a gateway container. New modes:
+  - `mtd-recon`: unsigned discovery, then a port scan.
+  - `mtd-stale`: scan once, then keep attacking the stale endpoint.
+  - `rogue-register`: unsigned, case-bypass and forged-signature registry writes.
+- **Not done by the controller.**
+  - The controller does not manage firewall rules. `deploy.sh` opens the whole rotation port range on the pool members.
+  - `cmd/pushgateway_publisher` and some Project 1 helper scripts still assume the fixed `ssle-ingestion:5001` address.

@@ -19,7 +19,7 @@ echo -e "${YELLOW}${BOLD}=======================================================
 ALL_CONTAINERS=(
     "ssle-registry"
     "ssle-storage" # legacy single-node storage (Project 1 deployments)
-    "ssle-ingestion"
+    "ssle-ingestion" # legacy fixed gateway (Project 1 deployments)
     "ssle-analytics"
     "ssle-temperature"
     "ssle-exporter"
@@ -30,6 +30,24 @@ ALL_CONTAINERS=(
 # Legacy shared database directory used by Project 1 deployments
 SHARED_HOST_DIR="/var/lib/ssle-data"
 
+# Moving Target Defense controller state on the host (key, token, PID, logs)
+MTD_STATE_DIR="${MTD_STATE_DIR:-$(pwd)/.mtd_state}"
+MTD_PID_FILE="${MTD_STATE_DIR}/mtd_controller.pid"
+
+# Stop the controller first: on SIGTERM it deregisters and stops its ingestion instances
+if [ -f "$MTD_PID_FILE" ]; then
+    MTD_PID=$(cat "$MTD_PID_FILE")
+    if kill -0 "$MTD_PID" 2>/dev/null; then
+        echo -e " ${BLUE}[INFO]${NC} Stopping the MTD controller (PID ${MTD_PID})..."
+        kill "$MTD_PID" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            kill -0 "$MTD_PID" 2>/dev/null || break
+            sleep 0.5
+        done
+        kill -9 "$MTD_PID" 2>/dev/null || true
+    fi
+fi
+
 if command -v incus &>/dev/null; then
     # BFT storage replicas: remove every ssle-storage-rN container, whatever n was deployed
     while read -r replica; do
@@ -37,6 +55,13 @@ if command -v incus &>/dev/null; then
             ALL_CONTAINERS+=("$replica")
         fi
     done < <(incus list --format csv -c n 2>/dev/null | grep -E '^ssle-storage-r[0-9]+$' || true)
+
+    # MTD ingestion pool: remove every ssle-ingestion-pN container, whatever the pool size was
+    while read -r member; do
+        if [ -n "$member" ]; then
+            ALL_CONTAINERS+=("$member")
+        fi
+    done < <(incus list --format csv -c n 2>/dev/null | grep -E '^ssle-ingestion-p[0-9]+$' || true)
 
     for c in "${ALL_CONTAINERS[@]}"; do
         if incus info "$c" &>/dev/null; then
@@ -51,6 +76,11 @@ fi
 if [ -d "$SHARED_HOST_DIR" ]; then
     echo -e " ${BLUE}[INFO]${NC} Removing shared database directory (${SHARED_HOST_DIR})..."
     sudo rm -rf "$SHARED_HOST_DIR" 2>/dev/null || rm -rf "$SHARED_HOST_DIR" 2>/dev/null || true
+fi
+
+if [ -d "$MTD_STATE_DIR" ]; then
+    echo -e " ${BLUE}[INFO]${NC} Removing MTD controller state (${MTD_STATE_DIR})..."
+    rm -rf "$MTD_STATE_DIR"
 fi
 
 echo -e "\n${GREEN}${BOLD}[SUCCESS] Complete SSLE Incus infrastructure has been cleanly torn down.${NC}\n"

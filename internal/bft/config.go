@@ -157,6 +157,12 @@ func EncodePrivateKey(k ed25519.PrivateKey) string {
 	return base64.StdEncoding.EncodeToString(k)
 }
 
+// ParsePublicKey decodes a base64 Ed25519 public key, as written in bft_config.json and in
+// public key files.
+func ParsePublicKey(s string) (ed25519.PublicKey, error) {
+	return decodePublicKey(s)
+}
+
 func decodePublicKey(s string) (ed25519.PublicKey, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s))
 	if err != nil {

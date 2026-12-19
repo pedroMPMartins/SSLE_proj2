@@ -118,12 +118,29 @@ func collectProcessStats() {
 	}
 }
 
+// ingestionResolver follows the moving ingestion endpoint through signed registry lookups
+// (REGISTRY_URL and HMAC_SECRET_KEY). INGESTION_URL pins a fixed endpoint instead.
+var ingestionResolver = function.NewIngestResolver(
+	getEnv("REGISTRY_URL", "http://localhost:5050"),
+	[]byte(os.Getenv("HMAC_SECRET_KEY")),
+	8*time.Second,
+	os.Getenv("INGESTION_URL"),
+)
+
+func ingestionHealthURL() string {
+	u, err := ingestionResolver.URL()
+	if err != nil {
+		return "http://localhost:5001/health"
+	}
+	return u + "/health"
+}
+
 func probeThroughputAndErrors() {
 	endpoints := []struct {
 		service string
 		url     string
 	}{
-		{"ingestion", "http://localhost:5001/health"},
+		{"ingestion", ingestionHealthURL()},
 		{"analytics", "http://localhost:5003/average"},
 		{"registry", "http://localhost:5050/services"},
 	}

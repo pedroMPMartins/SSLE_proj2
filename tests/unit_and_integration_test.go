@@ -1291,8 +1291,9 @@ func TestDeployScriptLocationEnvironmentVariables(t *testing.T) {
 	}
 
 	// Every core service unit must set the four location variables read by BuildDefaultLocation
-	// The storage replicas share one unit template whose container name is ${replica}
-	services := []string{"registry", "storage-replica", "ingestion", "analytics", "temperature"}
+	// The storage replicas share one unit template whose container name is ${replica}.
+	// The MTD ingestion pool has no unit: it is checked separately below.
+	services := []string{"registry", "storage-replica", "analytics", "temperature"}
 	for _, svc := range services {
 		logicalEnv := "incus:ssle-" + svc
 		if svc == "storage-replica" {
@@ -1322,6 +1323,22 @@ func TestDeployScriptLocationEnvironmentVariables(t *testing.T) {
 			}
 		}
 	}
+
+	// MTD ingestion pool: the shared environment file sets region, zone and physical host; the
+	// controller sets LOGICAL_ENV=incus:<pool member> for each instance it starts.
+	envStart := strings.Index(script, `cat > "$INGESTION_ENV_FILE" << EOF`)
+	if envStart == -1 {
+		t.Fatalf("deploy.sh does not write the ingestion pool environment file")
+	}
+	envFile := script[envStart : envStart+strings.Index(script[envStart:], "\nEOF")]
+	for _, line := range []string{"SERVICE_REGION=pt-aveiro", "SERVICE_ZONE=lab-ssle", "PHYSICAL_HOST=vm-node-1"} {
+		if !strings.Contains(envFile, line) {
+			t.Errorf("Ingestion pool environment file is missing %s", line)
+		}
+	}
+	if strings.Contains(envFile, "LOGICAL_ENV=") || strings.Contains(envFile, "PORT=") || strings.Contains(envFile, "SERVICE_URL=") {
+		t.Errorf("Ingestion pool environment file must not pin the per-instance LOGICAL_ENV, PORT or SERVICE_URL")
+	}
 }
 
 // TestDeployScriptsBFTStorageReplicas checks that deploy.sh launches n BFT storage replica
@@ -1342,12 +1359,12 @@ func TestDeployScriptsBFTStorageReplicas(t *testing.T) {
 		`./bin/bft_keygen -urls "$REPLICA_URL_LIST" -clients ingestion -out "$BFT_KEY_DIR"`,
 		`"${STORAGE_REPLICAS[@]}"`,
 		`incus file push "${BFT_KEY_DIR}/${rid}.key" "${replica}/etc/ssle/bft/${rid}.key" --mode 0600`,
-		`incus file push "${BFT_KEY_DIR}/ingestion.key" ssle-ingestion/etc/ssle/bft/ingestion.key --mode 0600`,
+		`incus file push "${BFT_KEY_DIR}/ingestion.key" "${member}/etc/ssle/bft/ingestion.key" --mode 0600`,
 		`Environment="DB_PATH=/var/lib/ssle/replica.db"`,
 		`Environment="BFT_REPLICA_ID=r${i}"`,
 		`Environment="BFT_PRIVATE_KEY=/etc/ssle/bft/r${i}.key"`,
 		`Environment="SERVICE_URL=http://${replica}.incus:5002"`,
-		`Environment="BFT_CLIENT_ID=ingestion"`,
+		"BFT_CLIENT_ID=ingestion",
 		`trap 'rm -rf "$BFT_KEY_DIR"' EXIT`,
 	}
 	for _, line := range required {

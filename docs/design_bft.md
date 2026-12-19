@@ -2,7 +2,7 @@
 
 **Fault tolerated:** Distributed consensus - Byzantine Fault Tolerance (BFT)
 **Protected component:** telemetry storage (`cmd/storage` in Project 1)
-**Status:** design agreed, not yet implemented
+**Status:** design agreed, already implemented
 
 
 ## 1. Goal

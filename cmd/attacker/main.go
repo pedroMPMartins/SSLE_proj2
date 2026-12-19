@@ -28,6 +28,14 @@ type Config struct {
 	DeviceID      string
 	DurationSecs  int
 	TotalRequests int
+
+	// Moving Target Defense validation (mtd_recon.go)
+	ScanHosts   string
+	ScanPorts   string
+	ScanWorkers int
+	RescanSecs  int
+	SkipScan    bool
+	AdminToken  string
 }
 
 var (
@@ -70,12 +78,18 @@ func main() {
 	var cfg Config
 	flag.StringVar(&cfg.TargetURL, "target", getEnv("TARGET_URL", "http://localhost:5001"), "Target ingestion/service base URL")
 	flag.StringVar(&cfg.RegistryURL, "registry", getEnv("REGISTRY_URL", "http://localhost:5050"), "Target registry base URL")
-	flag.StringVar(&cfg.Mode, "mode", getEnv("ATTACK_MODE", "flood"), "Attack mode: flood, ddos, benchmark, poison, deregister, shellshock, malicious_ip, bft-forge, or all (bft-forge: -target is a comma-separated list of storage replica URLs)")
+	flag.StringVar(&cfg.Mode, "mode", getEnv("ATTACK_MODE", "flood"), "Attack mode: flood, ddos, benchmark, poison, deregister, shellshock, malicious_ip, bft-forge, mtd-recon, mtd-stale, rogue-register, or all (bft-forge: -target is a comma-separated list of storage replica URLs)")
 	flag.IntVar(&cfg.Concurrency, "concurrency", 5, "Number of concurrent attacking threads (c)")
 	flag.IntVar(&cfg.RateLimitMs, "delay", 10, "Delay between requests per thread in ms (0 for max flood)")
 	flag.StringVar(&cfg.DeviceID, "device-id", getEnv("ATTACKER_DEVICE_ID", "attacker-bot-01"), "Attacker spoofed device ID")
 	flag.IntVar(&cfg.DurationSecs, "duration", 0, "Duration in seconds to run attack (0 for infinite)")
 	flag.IntVar(&cfg.TotalRequests, "requests", 0, "Total number of requests to execute across workers (0 for unlimited / duration-based, equivalent to ab -n)")
+	flag.StringVar(&cfg.ScanHosts, "scan-hosts", "", "mtd-recon/mtd-stale: comma-separated hosts to scan (default: host of -target)")
+	flag.StringVar(&cfg.ScanPorts, "scan-ports", "20000-60000", "mtd-recon/mtd-stale: port range to scan")
+	flag.IntVar(&cfg.ScanWorkers, "scan-workers", 500, "mtd-recon/mtd-stale: concurrent scan workers")
+	flag.IntVar(&cfg.RescanSecs, "rescan-secs", 0, "mtd-stale: scan again every N seconds (0: scan once, then keep the stale address)")
+	flag.BoolVar(&cfg.SkipScan, "skip-scan", false, "mtd-stale: attack -target directly instead of scanning for it")
+	flag.StringVar(&cfg.AdminToken, "admin-token", getEnv("ADMIN_TOKEN", ""), "rogue-register: also try the Project 1 admin token on a protected entry")
 	flag.Parse()
 
 	log.Printf("==============================================================")
@@ -89,6 +103,19 @@ func main() {
 	log.Printf("  Worker Delay:     %d ms", cfg.RateLimitMs)
 	log.Printf("  Spoofed ID:       %s", cfg.DeviceID)
 	log.Printf("==============================================================")
+
+	// Campaign-level modes run once instead of in the per-request worker loop.
+	switch cfg.Mode {
+	case "mtd-recon", "mtd_recon", "recon":
+		runMTDRecon(cfg)
+		return
+	case "mtd-stale", "mtd_stale", "stale":
+		runMTDStale(cfg)
+		return
+	case "rogue-register", "rogue_register":
+		runRogueRegister(cfg)
+		return
+	}
 
 	if cfg.TotalRequests > 0 {
 		remainingReqs.Store(int64(cfg.TotalRequests))

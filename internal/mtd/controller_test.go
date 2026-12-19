@@ -1,0 +1,572 @@
+package mtd
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"simple_soa/internal/function"
+	"simple_soa/internal/models"
+	"simple_soa/internal/registry"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const testToken = "test-trigger-token"
+
+var testDiscoveryKey = []byte("sensor-shared-key")
+
+// fakeBackend runs a minimal ingestion gateway in-process for every instance: /health answers
+// with the instance's service ID and /ingest counts accepted readings.
+type fakeBackend struct {
+	pool     []string
+	failNext atomic.Int32 // number of upcoming Start calls that produce an unhealthy instance
+
+	mu       sync.Mutex
+	servers  map[string]*http.Server
+	stopped  []string
+	accepted atomic.Int64
+}
+
+func newFakeBackend(pool ...string) *fakeBackend {
+	return &fakeBackend{pool: pool, servers: make(map[string]*http.Server)}
+}
+
+func (b *fakeBackend) Name() string      { return "fake" }
+func (b *fakeBackend) Members() []string { return b.pool }
+
+func (b *fakeBackend) Start(member string, _ int, serviceID string) (*Instance, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	healthy := true
+	if b.failNext.Load() > 0 {
+		b.failNext.Add(-1)
+		healthy = false
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		if !healthy {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		function.RespondJSON(w, http.StatusOK, map[string]string{"status": "UP", "service": "ingestion", "service_id": serviceID})
+	})
+	mux.HandleFunc("POST /ingest", func(w http.ResponseWriter, r *http.Request) {
+		b.accepted.Add(1)
+		function.RespondJSON(w, http.StatusOK, map[string]string{"status": "stored"})
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	port := l.Addr().(*net.TCPAddr).Port
+	b.mu.Lock()
+	b.servers[serviceID] = srv
+	b.mu.Unlock()
+	return &Instance{
+		ServiceID:  serviceID,
+		Member:     member,
+		Host:       "127.0.0.1",
+		Port:       port,
+		URL:        fmt.Sprintf("http://127.0.0.1:%d", port),
+		LogicalEnv: "test:" + member,
+		StartedAt:  time.Now(),
+	}, nil
+}
+
+func (b *fakeBackend) Stop(inst *Instance, drain time.Duration) error {
+	b.mu.Lock()
+	srv := b.servers[inst.ServiceID]
+	delete(b.servers, inst.ServiceID)
+	b.stopped = append(b.stopped, inst.ServiceID)
+	b.mu.Unlock()
+	if srv != nil {
+		ctx, cancel := contextWithTimeout(drain)
+		defer cancel()
+		srv.Shutdown(ctx)
+	}
+	return nil
+}
+
+func (b *fakeBackend) running() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.servers)
+}
+
+type testEnv struct {
+	ctrl     *Controller
+	backend  *fakeBackend
+	registry *httptest.Server
+	api      *httptest.Server
+}
+
+// newTestEnv wires a controller to a hardened registry that trusts only the controller key.
+func newTestEnv(t *testing.T, mutate func(*Config)) *testEnv {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := registry.New(registry.Config{
+		Hardened:     true,
+		WriterKeys:   map[string]map[string]ed25519.PublicKey{"ingestion": {"mtd-controller": pub}},
+		DiscoveryKey: testDiscoveryKey,
+	})
+	regServer := httptest.NewServer(reg.Handler())
+	t.Cleanup(regServer.Close)
+
+	backend := newFakeBackend("p1", "p2", "p3")
+	cfg := Config{
+		Backend:       backend,
+		Registry:      &function.RegistryWriter{RegistryURL: regServer.URL, KeyID: "mtd-controller", PrivateKey: priv},
+		Location:      models.ServiceLocation{Region: "pt-aveiro", Zone: "lab-ssle", PhysicalHost: "test-host"},
+		Overlap:       300 * time.Millisecond,
+		Drain:         100 * time.Millisecond,
+		Cooldown:      time.Second,
+		HealthTimeout: time.Second,
+		Token:         testToken,
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	ctrl := New(cfg)
+	api := httptest.NewServer(ctrl.Handler())
+	t.Cleanup(api.Close)
+	if err := ctrl.Start(); err != nil {
+		t.Fatalf("Controller failed to start: %v", err)
+	}
+	t.Cleanup(ctrl.Stop)
+	return &testEnv{ctrl: ctrl, backend: backend, registry: regServer, api: api}
+}
+
+func (e *testEnv) registeredIngestion(t *testing.T) []models.Service {
+	t.Helper()
+	services, err := function.DiscoverServicesSigned(nil, e.registry.URL, "ingestion", testDiscoveryKey)
+	if err != nil {
+		t.Fatalf("Signed discovery failed: %v", err)
+	}
+	return services
+}
+
+func (e *testEnv) post(t *testing.T, path, token string, body any) (int, map[string]any) {
+	t.Helper()
+	data, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, e.api.URL+path, bytes.NewReader(data))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST %s failed: %v", path, err)
+	}
+	defer resp.Body.Close()
+	out := map[string]any{}
+	json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("Timed out waiting for %s", what)
+}
+
+func reachable(url string) bool {
+	c := &http.Client{Timeout: 300 * time.Millisecond}
+	resp, err := c.Get(url + "/health")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return true
+}
+
+func TestControllerStartRegistersFirstEndpoint(t *testing.T) {
+	env := newTestEnv(t, nil)
+	active := env.ctrl.Active()
+	if active == nil {
+		t.Fatalf("Expected an active endpoint after Start")
+	}
+	services := env.registeredIngestion(t)
+	if len(services) != 1 || services[0].URL != active.URL || services[0].ID != active.ServiceID {
+		t.Fatalf("Expected the registry to hold exactly the active endpoint %s, got %+v", active.URL, services)
+	}
+	if !strings.Contains(services[0].Name, "test:"+active.Member) || !strings.HasSuffix(services[0].Name, ".ingestion") {
+		t.Errorf("Expected an FQSN naming the pool member, got %q", services[0].Name)
+	}
+	if h := env.ctrl.History(); len(h) != 1 || h[0].Trigger != TriggerInitial {
+		t.Errorf("Expected one initial rotation in the history, got %+v", h)
+	}
+}
+
+func TestRotationMovesRegistryEntryAndClosesOldEndpoint(t *testing.T) {
+	env := newTestEnv(t, nil)
+	old := env.ctrl.Active()
+
+	rot, err := env.ctrl.Rotate(TriggerManual, "test")
+	if err != nil {
+		t.Fatalf("Rotation failed: %v", err)
+	}
+	if rot.Old == nil || rot.Old.URL != old.URL || rot.New.URL == old.URL {
+		t.Fatalf("Unexpected rotation record: %+v", rot)
+	}
+	if rot.New.Member == old.Member {
+		t.Errorf("Expected the new endpoint on a different pool member, both on %s", old.Member)
+	}
+
+	// The registry switched immediately
+	services := env.registeredIngestion(t)
+	if len(services) != 1 || services[0].URL != rot.New.URL {
+		t.Fatalf("Expected only the new endpoint in the registry, got %+v", services)
+	}
+	// The old endpoint keeps serving during the overlap window...
+	if !reachable(old.URL) {
+		t.Errorf("Expected the old endpoint to keep serving during the overlap window")
+	}
+	// ...and is closed after overlap + drain
+	waitFor(t, "the old endpoint to close", 2*time.Second, func() bool { return !reachable(old.URL) })
+	if !reachable(rot.New.URL) {
+		t.Errorf("Expected the new endpoint to be serving")
+	}
+	if env.backend.running() != 1 {
+		t.Errorf("Expected exactly one running instance after the overlap, got %d", env.backend.running())
+	}
+}
+
+func TestRotationKeepsLegitimateTrafficFlowing(t *testing.T) {
+	env := newTestEnv(t, nil)
+
+	// A sensor-like client: cached signed discovery (TTL below the overlap), re-resolve and
+	// retry once on a connection error.
+	resolver := function.NewIngestResolver(env.registry.URL, testDiscoveryKey, 150*time.Millisecond, "")
+	client := &http.Client{Timeout: time.Second}
+	send := func(url string) bool {
+		resp, err := client.Post(url+"/ingest", "application/json", strings.NewReader(`{"device_id":"s1","temperature":21.5}`))
+		if err != nil {
+			return false
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}
+
+	var sent, lost int
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			sent++
+			url, err := resolver.URL()
+			ok := err == nil && send(url)
+			if !ok {
+				resolver.Invalidate()
+				if url, err = resolver.URL(); err == nil {
+					ok = send(url)
+				}
+			}
+			if !ok {
+				lost++
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+
+	for i := 0; i < 4; i++ {
+		time.Sleep(250 * time.Millisecond)
+		if _, err := env.ctrl.Rotate(TriggerManual, fmt.Sprintf("rotation %d", i)); err != nil {
+			t.Fatalf("Rotation %d failed: %v", i, err)
+		}
+	}
+	time.Sleep(600 * time.Millisecond) // let the last old endpoint close
+	close(stop)
+	<-done
+
+	if sent < 50 {
+		t.Fatalf("Client sent too few readings to be meaningful: %d", sent)
+	}
+	if lost != 0 {
+		t.Errorf("Expected no lost readings across 4 rotations, lost %d of %d", lost, sent)
+	}
+	if got := env.backend.accepted.Load(); got != int64(sent) {
+		t.Errorf("Expected every reading to be accepted by some instance, accepted %d of %d", got, sent)
+	}
+}
+
+func TestReactiveTriggersCooldownAndCoalescing(t *testing.T) {
+	env := newTestEnv(t, func(c *Config) { c.Cooldown = 500 * time.Millisecond })
+
+	// Right after the initial rotation the cooldown applies
+	if action := env.ctrl.ReactiveTrigger(TriggerPrometheus, "flood"); action != ActionSuppressed {
+		t.Errorf("Expected a trigger within the cooldown to be suppressed, got %s", action)
+	}
+	time.Sleep(550 * time.Millisecond)
+	before := len(env.ctrl.History())
+	if action := env.ctrl.ReactiveTrigger(TriggerPrometheus, "flood"); action != ActionRotating {
+		t.Fatalf("Expected a trigger after the cooldown to rotate, got %s", action)
+	}
+	// A burst of triggers during the rotation or the next cooldown is coalesced
+	for i := 0; i < 5; i++ {
+		if action := env.ctrl.ReactiveTrigger(TriggerWazuh, "burst"); action != ActionSuppressed {
+			t.Errorf("Expected burst trigger %d to be suppressed, got %s", i, action)
+		}
+	}
+	waitFor(t, "the reactive rotation", 2*time.Second, func() bool { return len(env.ctrl.History()) == before+1 })
+	time.Sleep(100 * time.Millisecond)
+	if got := len(env.ctrl.History()); got != before+1 {
+		t.Errorf("Expected exactly one reactive rotation for the burst, got %d", got-before)
+	}
+	metrics := env.ctrl.metricsText()
+	if !strings.Contains(metrics, `mtd_rotations_total{trigger="prometheus"} 1`) {
+		t.Errorf("Expected one prometheus-triggered rotation in the metrics:\n%s", metrics)
+	}
+	if !strings.Contains(metrics, `mtd_triggers_suppressed_total{reason="cooldown"}`) {
+		t.Errorf("Expected suppressed triggers in the metrics:\n%s", metrics)
+	}
+}
+
+func TestTriggerEndpointsRequireTokenAndFilterAlerts(t *testing.T) {
+	env := newTestEnv(t, func(c *Config) { c.Cooldown = 0 })
+	active := env.ctrl.Active()
+	activeHostPort := strings.TrimPrefix(active.URL, "http://")
+
+	// Token required on every control endpoint
+	for _, path := range []string{"/rotate", "/trigger/alertmanager", "/trigger/wazuh"} {
+		if code, _ := env.post(t, path, "", map[string]any{}); code != http.StatusUnauthorized {
+			t.Errorf("Expected 401 without a token on %s, got %d", path, code)
+		}
+		if code, _ := env.post(t, path, "wrong-token", map[string]any{}); code != http.StatusUnauthorized {
+			t.Errorf("Expected 401 with a wrong token on %s, got %d", path, code)
+		}
+	}
+	for _, path := range []string{"/status", "/sd"} {
+		resp, _ := http.Get(env.api.URL + path)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("Expected 401 without a token on GET %s, got %d", path, resp.StatusCode)
+		}
+		resp.Body.Close()
+	}
+
+	alert := func(instance, service, status string) map[string]any {
+		return map[string]any{"status": status, "alerts": []map[string]any{{
+			"status": status,
+			"labels": map[string]string{"alertname": "IngestionRequestFlood", "service": service, "instance": instance},
+		}}}
+	}
+	// Alerts that must not rotate: other service, resolved, and a retired (stale) endpoint
+	if _, out := env.post(t, "/trigger/alertmanager", testToken, alert(activeHostPort, "analytics", "firing")); out["action"] != ActionIgnored {
+		t.Errorf("Expected an alert on another service to be ignored, got %v", out)
+	}
+	if _, out := env.post(t, "/trigger/alertmanager", testToken, alert(activeHostPort, "ingestion", "resolved")); out["action"] != ActionIgnored {
+		t.Errorf("Expected a resolved alert to be ignored, got %v", out)
+	}
+	if _, out := env.post(t, "/trigger/alertmanager", testToken, alert("127.0.0.1:1", "ingestion", "firing")); out["action"] != ActionIgnored {
+		t.Errorf("Expected an alert on a stale endpoint to be ignored, got %v", out)
+	}
+	// Alert on the active endpoint: rotation
+	code, out := env.post(t, "/trigger/alertmanager", testToken, alert(activeHostPort, "ingestion", "firing"))
+	if code != http.StatusAccepted || out["action"] != ActionRotating {
+		t.Fatalf("Expected an alert on the active endpoint to rotate, got %d %v", code, out)
+	}
+	waitFor(t, "the alert-triggered rotation", 2*time.Second, func() bool { return env.ctrl.Active().URL != active.URL })
+
+	// Wazuh: rule filter, pool agent filter, active member filter
+	active = env.ctrl.Active()
+	var other string
+	for _, m := range env.backend.pool {
+		if m != active.Member {
+			other = m
+		}
+	}
+	cases := []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"rule not enabled", map[string]any{"rule_id": "100105", "agent_name": active.Member}, ActionIgnored},
+		{"agent outside the pool", map[string]any{"rule_id": "100100", "agent_name": "ssle-registry"}, ActionIgnored},
+		{"retired pool member", map[string]any{"rule_id": "100100", "agent_name": other}, ActionIgnored},
+		{"active pool member", map[string]any{"rule_id": 100102, "agent_name": active.Member, "srcip": "10.0.0.66"}, ActionRotating},
+	}
+	for _, tc := range cases {
+		if _, out := env.post(t, "/trigger/wazuh", testToken, tc.body); out["action"] != tc.want {
+			t.Errorf("Wazuh %s: expected %s, got %v", tc.name, tc.want, out)
+		}
+	}
+	waitFor(t, "the Wazuh-triggered rotation", 2*time.Second, func() bool { return env.ctrl.Active().ServiceID != active.ServiceID })
+}
+
+func TestManualRotateAndServiceDiscoveryEndpoints(t *testing.T) {
+	env := newTestEnv(t, nil)
+	code, out := env.post(t, "/rotate", testToken, map[string]string{"reason": "demo"})
+	if code != http.StatusOK || out["action"] != "rotated" {
+		t.Fatalf("Expected a synchronous manual rotation, got %d %v", code, out)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, env.api.URL+"/sd", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groups []struct {
+		Targets []string          `json:"targets"`
+		Labels  map[string]string `json:"labels"`
+	}
+	json.NewDecoder(resp.Body).Decode(&groups)
+	resp.Body.Close()
+	roles := map[string]string{}
+	for _, g := range groups {
+		if len(g.Targets) != 1 || g.Labels["service"] != "ingestion" {
+			t.Errorf("Malformed http_sd target group: %+v", g)
+		}
+		roles[g.Labels["mtd_role"]] = g.Targets[0]
+	}
+	active := env.ctrl.Active()
+	if roles["active"] != strings.TrimPrefix(active.URL, "http://") || roles["draining"] == "" {
+		t.Errorf("Expected the active and the draining instance in http_sd, got %v", roles)
+	}
+}
+
+func TestFailedHealthCheckKeepsOldEndpointAndRetries(t *testing.T) {
+	env := newTestEnv(t, nil)
+	old := env.ctrl.Active()
+
+	env.backend.failNext.Store(1) // the next instance never reports UP
+	rot, err := env.ctrl.Rotate(TriggerManual, "with one bad target")
+	if err != nil {
+		t.Fatalf("Expected the rotation to succeed on another target, got %v", err)
+	}
+	if rot.Attempts != 2 {
+		t.Errorf("Expected 2 attempts, got %d", rot.Attempts)
+	}
+	if !strings.Contains(env.ctrl.metricsText(), "mtd_rotation_failures_total 1") {
+		t.Errorf("Expected one failed attempt in the metrics")
+	}
+
+	env.backend.failNext.Store(10) // every attempt fails
+	if _, err := env.ctrl.Rotate(TriggerManual, "all targets bad"); err == nil {
+		t.Fatalf("Expected the rotation to fail when every target is unhealthy")
+	}
+	if env.ctrl.Active().URL != rot.New.URL {
+		t.Errorf("A failed rotation must keep the current endpoint")
+	}
+	if services := env.registeredIngestion(t); len(services) != 1 || services[0].URL != rot.New.URL {
+		t.Errorf("A failed rotation must not touch the registry, got %+v", services)
+	}
+	_ = old
+}
+
+func TestProactiveRotationTimer(t *testing.T) {
+	env := newTestEnv(t, func(c *Config) {
+		c.Interval = 1200 * time.Millisecond
+		c.Jitter = 200 * time.Millisecond
+	})
+	waitFor(t, "two proactive rotations", 4*time.Second, func() bool {
+		n := 0
+		for _, r := range env.ctrl.History() {
+			if r.Trigger == TriggerProactive {
+				n++
+			}
+		}
+		return n >= 2
+	})
+	h := env.ctrl.History()
+	for i := 1; i < len(h); i++ {
+		gap := h[i].At.Sub(h[i-1].At)
+		if gap < 900*time.Millisecond {
+			t.Errorf("Proactive rotations closer than T - J: %v", gap)
+		}
+	}
+}
+
+func TestStopDeregistersAndStopsEveryInstance(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.ctrl.Rotate(TriggerManual, "make a draining instance")
+	env.ctrl.Stop()
+	if n := env.backend.running(); n != 0 {
+		t.Errorf("Expected no running instance after Stop, got %d", n)
+	}
+	if services := env.registeredIngestion(t); len(services) != 0 {
+		t.Errorf("Expected the registry entry to be removed on Stop, got %+v", services)
+	}
+	if _, err := env.ctrl.Rotate(TriggerManual, "after stop"); err == nil {
+		t.Errorf("Expected rotations to be refused after Stop")
+	}
+}
+
+func TestIncusBackendCommands(t *testing.T) {
+	var calls []string
+	b := &IncusBackend{
+		Pool: []string{"ssle-ingestion-p1", "ssle-ingestion-p2"},
+		Run: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			if len(args) > 0 && args[0] == "list" {
+				return []byte("10.180.39.12 (eth0)\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	inst, err := b.Start("ssle-ingestion-p2", 31337, "ingestion-abc")
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	if inst.URL != "http://10.180.39.12:31337" || inst.LogicalEnv != "incus:ssle-ingestion-p2" {
+		t.Errorf("Unexpected instance: %+v", inst)
+	}
+	start := calls[1]
+	for _, want := range []string{
+		"incus exec ssle-ingestion-p2 -- systemd-run",
+		"--unit=ssle-ingestion-mtd-31337",
+		"--property=EnvironmentFile=/etc/ssle/ingestion.env",
+		"--setenv=PORT=31337",
+		"--setenv=SERVICE_URL=http://10.180.39.12:31337",
+		"--setenv=SERVICE_ID=ingestion-abc",
+		"--setenv=MTD_MANAGED=true",
+		"--setenv=LOGICAL_ENV=incus:ssle-ingestion-p2",
+		"/usr/local/bin/ingestion",
+	} {
+		if !strings.Contains(start, want) {
+			t.Errorf("systemd-run command missing %q: %s", want, start)
+		}
+	}
+	b.Stop(inst, 5*time.Second)
+	if last := calls[len(calls)-1]; !strings.Contains(last, "systemctl stop ssle-ingestion-mtd-31337") {
+		t.Errorf("Expected the transient unit to be stopped, got %s", last)
+	}
+}
+
+func TestLoadEnvFile(t *testing.T) {
+	path := t.TempDir() + "/ingestion.env"
+	content := "# shared settings\nREGISTRY_URL=http://r:5050\n\nRATE_LIMIT_RPS=\"15.0\"\nnot a pair\n"
+	if err := writeFile(path, content); err != nil {
+		t.Fatal(err)
+	}
+	env, err := LoadEnvFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env) != 2 || env[0] != "REGISTRY_URL=http://r:5050" || env[1] != "RATE_LIMIT_RPS=15.0" {
+		t.Errorf("Unexpected parsed environment: %v", env)
+	}
+}

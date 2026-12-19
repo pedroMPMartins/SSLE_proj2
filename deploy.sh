@@ -3,6 +3,8 @@
 # SSLE Project 2: Master Incus Infrastructure Deployment Orchestrator
 # Provisions the entire 7-tier SOA fabric + Prometheus Monitoring + Wazuh SIEM
 # in isolated Linux Containers (Incus) with automated configuration and verification.
+# Project 2: BFT replicated storage (ssle-storage-rN) and a Moving Target Defense
+# ingestion gateway (pool ssle-ingestion-pN driven by the MTD controller on the host).
 # ==============================================================================
 set -euo pipefail
 
@@ -27,6 +29,18 @@ BFT_REPLICAS="${BFT_REPLICAS:-4}"
 HMAC_SECRET="ssle-demo-shared-secret-key-32b"
 ADMIN_TOKEN="ssle-admin-secret-token-2026"
 
+# Moving Target Defense (docs/design_mtd.md): ingestion pool and host-side controller
+MTD_POOL_SIZE="${MTD_POOL_SIZE:-3}"
+MTD_CONTROLLER_PORT="${MTD_CONTROLLER_PORT:-7070}"
+MTD_STATE_DIR="${MTD_STATE_DIR:-$(pwd)/.mtd_state}"
+MTD_PORT_MIN="${MTD_PORT_MIN:-20000}"
+MTD_PORT_MAX="${MTD_PORT_MAX:-60000}"
+MTD_INTERVAL_SECS="${MTD_INTERVAL_SECS:-60}"
+MTD_JITTER_SECS="${MTD_JITTER_SECS:-20}"
+MTD_OVERLAP_SECS="${MTD_OVERLAP_SECS:-10}"
+MTD_DRAIN_SECS="${MTD_DRAIN_SECS:-5}"
+MTD_REACTIVE_COOLDOWN_SECS="${MTD_REACTIVE_COOLDOWN_SECS:-15}"
+
 DEPLOY_MONITORING=true
 DEPLOY_WAZUH=true
 
@@ -49,6 +63,10 @@ for arg in "$@"; do
             echo -e "Environment Overrides:"
             echo -e "  BASE_IMAGE          Base Incus image (default: images:ubuntu/22.04)"
             echo -e "  BFT_REPLICAS        Number of BFT storage replicas n, tolerating f = (n-1)/3 (default: 4)"
+            echo -e "  MTD_POOL_SIZE       Number of ingestion pool containers for the moving gateway (default: 3)"
+            echo -e "  MTD_INTERVAL_SECS   Proactive MTD rotation period T, 0 disables it (default: 60)"
+            echo -e "  MTD_JITTER_SECS     Proactive rotation jitter J (default: 20)"
+            echo -e "  MTD_STATE_DIR       Host directory for the controller key, token, PID and logs (default: ./.mtd_state)"
             exit 0
             ;;
     esac
@@ -101,9 +119,17 @@ if ! incus info &>/dev/null; then
 fi
 log_success "Incus daemon is healthy and accessible."
 
+# The MTD controller is driven and checked from the host with curl and jq
+for tool in curl jq; do
+    if ! command -v "$tool" &>/dev/null; then
+        log_error "Command '${tool}' not found on the host (needed to start and check the MTD controller)."
+        exit 1
+    fi
+done
+
 # Ensure binaries are compiled
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ] || [ ! -f "bin/bft_keygen" ]; then
+if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ] || [ ! -f "bin/bft_keygen" ] || [ ! -f "bin/mtd_controller" ]; then
     ./build_binaries.sh
 fi
 log_success "All static Go binaries compiled successfully."
@@ -134,6 +160,39 @@ REPLICA_URL_LIST=$(IFS=,; echo "${REPLICA_URLS[*]}")
 log_success "Generated static BFT membership and per-member Ed25519 keys."
 
 # ------------------------------------------------------------------------------
+# Step 1b: Moving Target Defense Controller Credentials
+# ------------------------------------------------------------------------------
+log_banner "Step 1b: Generating MTD Controller Key & Trigger Token (pool size ${MTD_POOL_SIZE})"
+
+if ! [[ "$MTD_POOL_SIZE" =~ ^[0-9]+$ ]] || [ "$MTD_POOL_SIZE" -lt 2 ]; then
+    log_error "MTD_POOL_SIZE must be an integer >= 2, got '${MTD_POOL_SIZE}'."
+    exit 1
+fi
+
+INGESTION_POOL=()
+for i in $(seq 1 "$MTD_POOL_SIZE"); do
+    INGESTION_POOL+=("ssle-ingestion-p${i}")
+done
+INGESTION_POOL_LIST=$(IFS=,; echo "${INGESTION_POOL[*]}")
+
+# Stop a controller left over from a previous deployment before replacing its key
+MTD_PID_FILE="${MTD_STATE_DIR}/mtd_controller.pid"
+if [ -f "$MTD_PID_FILE" ] && kill -0 "$(cat "$MTD_PID_FILE")" 2>/dev/null; then
+    log_info "Stopping the MTD controller from a previous deployment (PID $(cat "$MTD_PID_FILE"))..."
+    kill "$(cat "$MTD_PID_FILE")" 2>/dev/null || true
+    sleep 2
+fi
+
+# The controller runs on the host (it drives Incus), so its private key and the trigger token
+# live in a host directory readable only by the deploying user; nothing else is pushed.
+mkdir -p "$MTD_STATE_DIR"
+chmod 700 "$MTD_STATE_DIR"
+./bin/mtd_controller -keygen -out "$MTD_STATE_DIR" >/dev/null
+MTD_TRIGGER_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+(umask 077 && echo "$MTD_TRIGGER_TOKEN" > "${MTD_STATE_DIR}/trigger_token")
+log_success "MTD controller keypair and bearer token stored in ${MTD_STATE_DIR} (mode 0700)."
+
+# ------------------------------------------------------------------------------
 # Step 2: Launch SOA Microservice Containers
 # ------------------------------------------------------------------------------
 log_banner "Step 2: Launching Incus Microservice Containers"
@@ -141,7 +200,7 @@ log_banner "Step 2: Launching Incus Microservice Containers"
 CORE_SERVICES=(
     "ssle-registry"
     "${STORAGE_REPLICAS[@]}"
-    "ssle-ingestion"
+    "${INGESTION_POOL[@]}"
     "ssle-analytics"
     "ssle-temperature"
     "ssle-exporter"
@@ -172,10 +231,19 @@ for replica in "${STORAGE_REPLICAS[@]}"; do
     incus file push "${BFT_KEY_DIR}/${rid}.key" "${replica}/etc/ssle/bft/${rid}.key" --mode 0600
 done
 
-log_info "Pushing bft_config.json and ingestion.key -> ssle-ingestion:/etc/ssle/bft/..."
-incus exec ssle-ingestion -- mkdir -p /etc/ssle/bft
-incus file push "${BFT_KEY_DIR}/bft_config.json" ssle-ingestion/etc/ssle/bft/bft_config.json --mode 0644
-incus file push "${BFT_KEY_DIR}/ingestion.key" ssle-ingestion/etc/ssle/bft/ingestion.key --mode 0600
+# Every pool member can host the active gateway, so each holds the ingestion BFT client key
+for member in "${INGESTION_POOL[@]}"; do
+    log_info "Pushing bft_config.json and ingestion.key -> ${member}:/etc/ssle/bft/..."
+    incus exec "$member" -- mkdir -p /etc/ssle/bft
+    incus file push "${BFT_KEY_DIR}/bft_config.json" "${member}/etc/ssle/bft/bft_config.json" --mode 0644
+    incus file push "${BFT_KEY_DIR}/ingestion.key" "${member}/etc/ssle/bft/ingestion.key" --mode 0600
+done
+
+# The registry verifies signed writes: replica keys (storage-replica) and the controller key (ingestion)
+log_info "Pushing bft_config.json and mtd_controller.pub -> ssle-registry:/etc/ssle/registry/ (public keys only)..."
+incus exec ssle-registry -- mkdir -p /etc/ssle/registry
+incus file push "${BFT_KEY_DIR}/bft_config.json" ssle-registry/etc/ssle/registry/bft_config.json --mode 0644
+incus file push "${MTD_STATE_DIR}/mtd_controller.pub" ssle-registry/etc/ssle/registry/mtd_controller.pub --mode 0644
 
 log_info "Pushing bft_config.json -> ssle-analytics:/etc/ssle/bft/ (read-only client, no private key)..."
 incus exec ssle-analytics -- mkdir -p /etc/ssle/bft
@@ -195,9 +263,10 @@ for replica in "${STORAGE_REPLICAS[@]}"; do
     incus file push bin/storage "${replica}/usr/local/bin/storage" --mode 0755
 done
 
-log_info "Pushing binary 'ingestion' & 'attacker' -> ssle-ingestion..."
-incus file push bin/ingestion ssle-ingestion/usr/local/bin/ingestion --mode 0755
-incus file push bin/attacker ssle-ingestion/usr/local/bin/attacker --mode 0755 2>/dev/null || true
+for member in "${INGESTION_POOL[@]}"; do
+    log_info "Pushing binary 'ingestion' -> ${member}..."
+    incus file push bin/ingestion "${member}/usr/local/bin/ingestion" --mode 0755
+done
 
 log_info "Pushing binary 'analytics' -> ssle-analytics..."
 incus file push bin/analytics ssle-analytics/usr/local/bin/analytics --mode 0755
@@ -228,6 +297,9 @@ After=network.target
 Type=simple
 Environment="PORT=5050"
 Environment="ADMIN_TOKEN=ssle-admin-secret-token-2026"
+Environment="BFT_CONFIG=/etc/ssle/registry/bft_config.json"
+Environment="MTD_PUBLIC_KEY=/etc/ssle/registry/mtd_controller.pub"
+Environment="DISCOVERY_HMAC_KEY=ssle-demo-shared-secret-key-32b"
 Environment="ACCESS_LOG_PATH=/var/log/ssle/registry_access.log"
 Environment="ENABLE_RATE_LIMIT=true"
 Environment="RATE_LIMIT_RPS=30.0"
@@ -243,7 +315,9 @@ RestartSec=2s
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now ssle-registry
+systemctl enable ssle-registry
+# Restart so that a redeployment loads the newly generated MTD controller public key
+systemctl restart ssle-registry
 '
 
 # --- 2. BFT Storage Replicas (:5002, one container each) ---
@@ -285,47 +359,40 @@ EOF
     incus exec "$replica" -- bash -c 'systemctl daemon-reload && systemctl enable --now ssle-storage-replica'
 done
 
-# --- 3. Ingestion Gateway (:5001) ---
-log_info "Configuring systemd service for ssle-ingestion (Hardened Gateway)..."
-incus exec ssle-ingestion -- mkdir -p /var/log/ssle
-incus exec ssle-ingestion -- bash -c 'cat << "EOF" > /etc/systemd/system/ssle-ingestion.service
-[Unit]
-Description=SSLE Hardened Ingestion Gateway with SIEM Logging
-After=network.target
-
-[Service]
-Type=simple
-Environment="PORT=5001"
-Environment="SERVICE_URL=http://ssle-ingestion.incus:5001"
-Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
-Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"
-Environment="BFT_CLIENT_ID=ingestion"
-Environment="BFT_PRIVATE_KEY=/etc/ssle/bft/ingestion.key"
-Environment="ACCESS_LOG_PATH=/var/log/ssle/ingestion_access.log"
-Environment="ENABLE_RATE_LIMIT=true"
-Environment="RATE_LIMIT_RPS=15.0"
-Environment="ENABLE_INPUT_VALIDATION=true"
-Environment="MIN_TEMP=-50.0"
-Environment="MAX_TEMP=100.0"
-Environment="BLOCKED_DEVICES=malicious-bot-99"
-Environment="ENABLE_SHELLSHOCK_DEFENSE=true"
-Environment="ENABLE_HMAC_VERIFICATION=true"
-Environment="HMAC_SECRET_KEY=ssle-demo-shared-secret-key-32b"
-Environment="MAX_TIMESTAMP_DRIFT_SECS=10"
-Environment="SERVICE_REGION=pt-aveiro"
-Environment="SERVICE_ZONE=lab-ssle"
-Environment="PHYSICAL_HOST=vm-node-1"
-Environment="LOGICAL_ENV=incus:ssle-ingestion"
-ExecStart=/usr/local/bin/ingestion
-Restart=always
-RestartSec=2s
-
-[Install]
-WantedBy=multi-user.target
+# --- 3. Ingestion Gateway Pool (moving endpoint, started by the MTD controller) ---
+# No systemd unit is enabled: the controller starts ingestion on a random pool member and port
+# as a transient unit (systemd-run) and stops the retired one. The settings shared by every
+# instance live in /etc/ssle/ingestion.env; PORT, SERVICE_URL, SERVICE_ID, MTD_MANAGED and
+# LOGICAL_ENV are set per instance by the controller.
+INGESTION_ENV_FILE="${BFT_KEY_DIR}/ingestion.env"
+cat > "$INGESTION_ENV_FILE" << EOF
+REGISTRY_URL=http://ssle-registry.incus:5050
+BFT_CONFIG=/etc/ssle/bft/bft_config.json
+BFT_CLIENT_ID=ingestion
+BFT_PRIVATE_KEY=/etc/ssle/bft/ingestion.key
+ACCESS_LOG_PATH=/var/log/ssle/ingestion_access.log
+ENABLE_RATE_LIMIT=true
+RATE_LIMIT_RPS=15.0
+ENABLE_INPUT_VALIDATION=true
+MIN_TEMP=-50.0
+MAX_TEMP=100.0
+BLOCKED_DEVICES=malicious-bot-99
+ENABLE_SHELLSHOCK_DEFENSE=true
+ENABLE_HMAC_VERIFICATION=true
+HMAC_SECRET_KEY=${HMAC_SECRET}
+MAX_TIMESTAMP_DRIFT_SECS=10
+MTD_DRAIN_SECS=${MTD_DRAIN_SECS}
+SERVICE_REGION=pt-aveiro
+SERVICE_ZONE=lab-ssle
+PHYSICAL_HOST=vm-node-1
 EOF
-systemctl daemon-reload
-systemctl enable --now ssle-ingestion
-'
+for member in "${INGESTION_POOL[@]}"; do
+    log_info "Configuring ingestion pool member ${member} (/etc/ssle/ingestion.env, no fixed endpoint)..."
+    incus exec "$member" -- mkdir -p /var/log/ssle /etc/ssle
+    incus file push "$INGESTION_ENV_FILE" "${member}/etc/ssle/ingestion.env" --mode 0600
+    # Remove the fixed Project 1 gateway unit if this container was reused
+    incus exec "$member" -- bash -c 'systemctl disable --now ssle-ingestion 2>/dev/null; rm -f /etc/systemd/system/ssle-ingestion.service; systemctl daemon-reload' || true
+done
 
 # --- 4. Analytics Service (:5003) ---
 log_info "Configuring systemd service for ssle-analytics..."
@@ -371,8 +438,8 @@ Type=simple
 Environment="PORT=5000"
 Environment="SERVICE_URL=http://ssle-temperature.incus:5000"
 Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
-Environment="INGEST_URL=http://ssle-ingestion.incus:5001"
 Environment="HMAC_SECRET_KEY=ssle-demo-shared-secret-key-32b"
+Environment="INGEST_CACHE_TTL_SECS=8"
 Environment="SERVICE_REGION=pt-aveiro"
 Environment="SERVICE_ZONE=lab-ssle"
 Environment="PHYSICAL_HOST=vm-node-1"
@@ -400,6 +467,7 @@ After=network.target
 Type=simple
 Environment="PORT=8000"
 Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
+Environment="HMAC_SECRET_KEY=ssle-demo-shared-secret-key-32b"
 ExecStart=/usr/local/bin/health_exporter
 Restart=always
 RestartSec=2s
@@ -416,7 +484,8 @@ After=network.target
 [Service]
 Type=simple
 Environment="PORT=8001"
-Environment="INGESTION_URL=http://ssle-ingestion.incus:5001"
+Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
+Environment="HMAC_SECRET_KEY=ssle-demo-shared-secret-key-32b"
 ExecStart=/usr/local/bin/diagnostics_exporter
 Restart=always
 RestartSec=2s
@@ -430,6 +499,61 @@ systemctl enable --now ssle-health-exporter
 systemctl enable --now ssle-diagnostics-exporter
 '
 log_success "All microservice, ${BFT_REPLICAS} storage replica and exporter systemd units installed and running."
+
+# ------------------------------------------------------------------------------
+# Step 5b: Start the Moving Target Defense Controller (host)
+# ------------------------------------------------------------------------------
+log_banner "Step 5b: Starting the MTD Controller (pool: ${INGESTION_POOL[*]})"
+
+REGISTRY_IP=$(incus list ssle-registry --format csv -c 4 | awk '{print $1}')
+# The host's address on the Incus bridge is the containers' default gateway. The controller
+# listens only there, so Alertmanager and the Wazuh manager can reach its webhooks.
+HOST_BRIDGE_IP=$(incus exec ssle-registry -- ip -4 route show default | awk '{print $3; exit}')
+if [ -z "$REGISTRY_IP" ] || [ -z "$HOST_BRIDGE_IP" ]; then
+    log_error "Could not determine the registry IP (${REGISTRY_IP:-none}) or the host bridge IP (${HOST_BRIDGE_IP:-none})."
+    exit 1
+fi
+MTD_CONTROLLER_ADDR="${HOST_BRIDGE_IP}:${MTD_CONTROLLER_PORT}"
+MTD_CONTROLLER_URL="http://${MTD_CONTROLLER_ADDR}"
+log_info "Registry at ${REGISTRY_IP}:5050, controller API at ${MTD_CONTROLLER_URL}"
+
+PORT="$MTD_CONTROLLER_PORT" \
+MTD_LISTEN_ADDR="$HOST_BRIDGE_IP" \
+MTD_BACKEND="incus" \
+MTD_POOL="$INGESTION_POOL_LIST" \
+MTD_INGESTION_ENV_FILE="/etc/ssle/ingestion.env" \
+REGISTRY_URL="http://${REGISTRY_IP}:5050" \
+MTD_PRIVATE_KEY="${MTD_STATE_DIR}/mtd_controller.key" \
+MTD_TRIGGER_TOKEN="$MTD_TRIGGER_TOKEN" \
+MTD_PORT_MIN="$MTD_PORT_MIN" \
+MTD_PORT_MAX="$MTD_PORT_MAX" \
+MTD_INTERVAL_SECS="$MTD_INTERVAL_SECS" \
+MTD_JITTER_SECS="$MTD_JITTER_SECS" \
+MTD_OVERLAP_SECS="$MTD_OVERLAP_SECS" \
+MTD_DRAIN_SECS="$MTD_DRAIN_SECS" \
+MTD_REACTIVE_COOLDOWN_SECS="$MTD_REACTIVE_COOLDOWN_SECS" \
+MTD_EVENT_LOG="${MTD_STATE_DIR}/mtd_events.log" \
+SERVICE_REGION="pt-aveiro" \
+SERVICE_ZONE="lab-ssle" \
+PHYSICAL_HOST="vm-node-1" \
+nohup ./bin/mtd_controller > "${MTD_STATE_DIR}/mtd_controller.log" 2>&1 &
+echo $! > "$MTD_PID_FILE"
+(umask 077 && echo "$MTD_CONTROLLER_URL" > "${MTD_STATE_DIR}/controller_url")
+
+MTD_ACTIVE_URL=""
+for _ in $(seq 1 60); do
+    MTD_ACTIVE_URL=$(curl -s -m 2 -H "Authorization: Bearer ${MTD_TRIGGER_TOKEN}" "${MTD_CONTROLLER_URL}/status" 2>/dev/null | jq -r '.active.url // empty' 2>/dev/null || true)
+    if [ -n "$MTD_ACTIVE_URL" ]; then
+        break
+    fi
+    sleep 1
+done
+if [ -n "$MTD_ACTIVE_URL" ]; then
+    log_success "MTD controller running (PID $(cat "$MTD_PID_FILE")); active ingestion endpoint: ${MTD_ACTIVE_URL}"
+else
+    log_error "The MTD controller did not bring up an ingestion instance. See ${MTD_STATE_DIR}/mtd_controller.log"
+    exit 1
+fi
 
 # ------------------------------------------------------------------------------
 # Step 6: Deploy Prometheus Monitoring Container
@@ -453,14 +577,29 @@ if [ "$DEPLOY_MONITORING" = true ]; then
         incus exec "$PROM_CONTAINER" -- apt-get install -y prometheus
     fi
 
-    log_info "Pushing Prometheus configuration and alerting rules..."
-    incus file push monitoring/prometheus.yml "${PROM_CONTAINER}/etc/prometheus/prometheus.yml"
+    if ! incus exec "$PROM_CONTAINER" -- which prometheus-alertmanager &>/dev/null; then
+        log_info "Installing prometheus-alertmanager package (MTD reactive trigger)..."
+        incus exec "$PROM_CONTAINER" -- apt-get install -y prometheus-alertmanager
+    fi
+
+    # The controller address and the bearer token are filled in on the host; the rendered
+    # files live in the temporary key directory, which is removed on exit.
+    log_info "Pushing Prometheus configuration, alerting rules and Alertmanager webhook (-> ${MTD_CONTROLLER_URL})..."
+    sed -e "s|__MTD_CONTROLLER_ADDR__|${MTD_CONTROLLER_ADDR}|g" -e "s|__MTD_TRIGGER_TOKEN__|${MTD_TRIGGER_TOKEN}|g" \
+        monitoring/prometheus.yml > "${BFT_KEY_DIR}/prometheus.yml"
+    sed -e "s|__MTD_CONTROLLER_ADDR__|${MTD_CONTROLLER_ADDR}|g" -e "s|__MTD_TRIGGER_TOKEN__|${MTD_TRIGGER_TOKEN}|g" \
+        monitoring/alertmanager.yml > "${BFT_KEY_DIR}/alertmanager.yml"
+    incus file push "${BFT_KEY_DIR}/prometheus.yml" "${PROM_CONTAINER}/etc/prometheus/prometheus.yml" --mode 0640
+    incus exec "$PROM_CONTAINER" -- chown root:prometheus /etc/prometheus/prometheus.yml
     if [ -f "monitoring/prometheus_alerts.yml" ]; then
         incus file push monitoring/prometheus_alerts.yml "${PROM_CONTAINER}/etc/prometheus/prometheus_alerts.yml"
     fi
+    incus file push "${BFT_KEY_DIR}/alertmanager.yml" "${PROM_CONTAINER}/etc/prometheus/alertmanager.yml" --mode 0640
+    incus exec "$PROM_CONTAINER" -- chown root:prometheus /etc/prometheus/alertmanager.yml
 
+    incus exec "$PROM_CONTAINER" -- systemctl restart prometheus-alertmanager
     incus exec "$PROM_CONTAINER" -- systemctl restart prometheus
-    log_success "Prometheus monitoring deployed and active."
+    log_success "Prometheus monitoring and Alertmanager (MTD webhook) deployed and active."
 else
     log_warn "Skipping Prometheus monitoring deployment (--skip-monitoring set)."
 fi
@@ -527,9 +666,35 @@ if re.search(r"<active-response>[\s\S]*?<command>firewall-drop</command>[\s\S]*?
 elif "</ossec_config>" in content:
     content = content.replace("</ossec_config>", ar_block + "\n</ossec_config>")
 
+# 3. Project 2: Moving Target Defense rotation on the same detections (runs on the manager)
+mtd_command = """  <!-- SSLE Project 2: Moving Target Defense rotation command -->
+  <command>
+    <name>mtd-rotate</name>
+    <executable>mtd_rotate.py</executable>
+    <timeout_allowed>no</timeout_allowed>
+  </command>"""
+mtd_ar = """  <!-- SSLE Project 2: rotate the ingestion gateway endpoint on attack detection -->
+  <active-response>
+    <command>mtd-rotate</command>
+    <location>server</location>
+    <rules_id>100100, 100101, 100102, 100104, 100106, 100108</rules_id>
+  </active-response>"""
+content = re.sub(r"\s*<!-- SSLE Project 2: Moving Target Defense rotation command -->\s*<command>[\s\S]*?</command>", "", content)
+content = re.sub(r"\s*<!-- SSLE Project 2: rotate the ingestion gateway endpoint on attack detection -->\s*<active-response>[\s\S]*?</active-response>", "", content)
+content = content.replace("</ossec_config>", mtd_command + "\n" + mtd_ar + "\n</ossec_config>", 1)
+
 with open(conf_path, "w") as f:
     f.write(content)
 '
+
+    log_info "Installing the MTD active-response script and controller webhook settings..."
+    incus file push monitoring/wazuh/active-response/mtd_rotate.py "${WAZUH_CONTAINER}/var/ossec/active-response/bin/mtd_rotate.py" --mode 0750
+    printf '{"url": "%s", "token": "%s"}\n' "$MTD_CONTROLLER_URL" "$MTD_TRIGGER_TOKEN" > "${BFT_KEY_DIR}/mtd_controller.json"
+    incus file push "${BFT_KEY_DIR}/mtd_controller.json" "${WAZUH_CONTAINER}/var/ossec/etc/mtd_controller.json" --mode 0640
+    incus exec "$WAZUH_CONTAINER" -- bash -c '
+        chown root:wazuh /var/ossec/active-response/bin/mtd_rotate.py /var/ossec/etc/mtd_controller.json 2>/dev/null || \
+        chown root:ossec /var/ossec/active-response/bin/mtd_rotate.py /var/ossec/etc/mtd_controller.json 2>/dev/null || true
+    '
 
     log_info "Compiling CDB reputation list with wazuh-makelists..."
     incus exec "$WAZUH_CONTAINER" -- bash -c '
@@ -564,19 +729,23 @@ with open(conf_path, "w") as f:
     fi
     log_info "Detected Wazuh Manager address: ${WAZUH_IP}"
 
-    CORE_SERVICES=("ssle-ingestion" "ssle-registry" "${STORAGE_REPLICAS[@]}" "ssle-analytics")
+    CORE_SERVICES=("${INGESTION_POOL[@]}" "ssle-registry" "${STORAGE_REPLICAS[@]}" "ssle-analytics")
     declare -A SERVICE_PORTS=(
-        ["ssle-ingestion"]="5001"
         ["ssle-registry"]="5050"
         ["ssle-analytics"]="5003"
     )
     for replica in "${STORAGE_REPLICAS[@]}"; do
         SERVICE_PORTS["$replica"]="5002"
     done
+    # Pool members serve the moving gateway on any port of the MTD range
+    for member in "${INGESTION_POOL[@]}"; do
+        SERVICE_PORTS["$member"]="${MTD_PORT_MIN}:${MTD_PORT_MAX}"
+    done
 
     for svc in "${CORE_SERVICES[@]}"; do
         short_name="${svc#ssle-}"
         short_name="${short_name%-r[0-9]*}" # storage replicas log to storage_access.log
+        short_name="${short_name%-p[0-9]*}" # ingestion pool members log to ingestion_access.log
         svc_port="${SERVICE_PORTS[$svc]}"
         log_info "Hardening container '${svc}' (iptables firewall + wazuh-agent + ${short_name}_access.log)..."
 
@@ -634,8 +803,11 @@ sleep 8
 echo -e "\n${BOLD}=== Incus Container Roster ===${NC}"
 incus list "ssle-|prometheus-|wazuh-"
 
-echo -e "\n${BOLD}=== Service Registry Catalog (GET http://ssle-registry.incus:5050/services) ===${NC}"
+echo -e "\n${BOLD}=== Service Registry Catalog, unsigned view (GET http://ssle-registry.incus:5050/services) ===${NC}"
 incus exec ssle-registry -- curl -s http://localhost:5050/services | (command -v jq &>/dev/null && jq . || cat) || true
+
+echo -e "\n${BOLD}=== MTD Controller Status (GET ${MTD_CONTROLLER_URL}/status) ===${NC}"
+curl -s -m 3 -H "Authorization: Bearer ${MTD_TRIGGER_TOKEN}" "${MTD_CONTROLLER_URL}/status" | jq '{backend, pool, active, interval_secs, overlap_secs, next_proactive_rotation}' || true
 
 echo -e "\n${BOLD}=== BFT Storage Replicas (GET http://ssle-storage-rN.incus:5002/health) ===${NC}"
 for replica in "${STORAGE_REPLICAS[@]}"; do
@@ -655,7 +827,6 @@ log_banner "SSLE Infrastructure Successfully Deployed!"
 
 PROM_IP=$(incus list prometheus-container --format csv -c 4 2>/dev/null | awk '{print $1}' || echo "N/A")
 WAZUH_IP=$(incus list wazuh-container --format csv -c 4 2>/dev/null | awk '{print $1}' || echo "N/A")
-INGEST_IP=$(incus list ssle-ingestion --format csv -c 4 2>/dev/null | awk '{print $1}' || echo "N/A")
 REG_IP=$(incus list ssle-registry --format csv -c 4 2>/dev/null | awk '{print $1}' || echo "N/A")
 
 printf "%-22s | %-18s | %-12s | %-26s\n" "Container Name" "IPv4 Address" "Port(s)" "Role"
@@ -664,7 +835,10 @@ printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-registry" "$REG_IP" "5050" "FQSN 
 for replica in "${STORAGE_REPLICAS[@]}"; do
     printf "%-22s | %-18s | %-12s | %-26s\n" "$replica" "$(incus list "$replica" --format csv -c 4 | awk '{print $1}')" "5002" "BFT Storage Replica ${replica#ssle-storage-}"
 done
-printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-ingestion" "$INGEST_IP" "5001" "Gateway + Wazuh Agent"
+for member in "${INGESTION_POOL[@]}"; do
+    printf "%-22s | %-18s | %-12s | %-26s\n" "$member" "$(incus list "$member" --format csv -c 4 | awk '{print $1}')" "moving" "MTD Gateway Pool + Agent"
+done
+printf "%-22s | %-18s | %-12s | %-26s\n" "mtd_controller (host)" "$HOST_BRIDGE_IP" "$MTD_CONTROLLER_PORT" "MTD Controller (PID $(cat "$MTD_PID_FILE"))"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-analytics" "$(incus list ssle-analytics --format csv -c 4 | awk '{print $1}')" "5003" "Math Average Worker"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-temperature" "$(incus list ssle-temperature --format csv -c 4 | awk '{print $1}')" "5000" "Edge HMAC Telemetry Sensor"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-exporter" "$(incus list ssle-exporter --format csv -c 4 | awk '{print $1}')" "8000, 8001" "Prometheus Exporters"
@@ -681,8 +855,10 @@ echo -e "  - Prometheus Dashboard:     ${CYAN}http://${PROM_IP}:9090${NC}"
 echo -e "  - Prometheus Targets:       ${CYAN}http://${PROM_IP}:9090/classic/targets${NC} (or API: ${CYAN}/api/v1/targets${NC})"
 echo -e "  - Service Registry:         ${CYAN}http://${REG_IP}:5050/services${NC}"
 echo -e "  - Incident Localization:    ${CYAN}http://${REG_IP}:5050/services/locate/ingestion${NC}"
-echo -e "  - Ingestion Gateway:        ${CYAN}http://${INGEST_IP}:5001/health${NC}"
-echo -e "  - Ingestion Access Log:     ${DIM}incus exec ssle-ingestion -- tail -f /var/log/ssle/ingestion_access.log${NC}"
+echo -e "  - Active Ingestion Gateway: ${CYAN}curl -H \"Authorization: Bearer \$(cat ${MTD_STATE_DIR}/trigger_token)\" ${MTD_CONTROLLER_URL}/status${NC}"
+echo -e "  - Manual MTD Rotation:      ${CYAN}curl -X POST -H \"Authorization: Bearer \$(cat ${MTD_STATE_DIR}/trigger_token)\" ${MTD_CONTROLLER_URL}/rotate${NC}"
+echo -e "  - MTD Rotation Events:      ${DIM}tail -f ${MTD_STATE_DIR}/mtd_events.log${NC}"
+echo -e "  - Ingestion Access Log:     ${DIM}incus exec ssle-ingestion-p1 -- tail -f /var/log/ssle/ingestion_access.log${NC}"
 echo -e "  - Wazuh Alerts Log:         ${DIM}incus exec wazuh-container -- tail -f /var/ossec/logs/alerts/alerts.log${NC}"
 echo -e "\n${YELLOW}To tear down all containers and shared data when done, execute:${NC}"
 echo -e "  ${BOLD}./cleanup.sh${NC}\n"

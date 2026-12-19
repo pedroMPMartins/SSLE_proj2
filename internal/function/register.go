@@ -34,13 +34,8 @@ func BuildDefaultLocation(kind string) models.ServiceLocation {
 	}
 }
 
-// RegisterServiceWithRetry registers a fully populated models.Service with retry logic.
-func RegisterServiceWithRetry(svc models.Service, registryUrl string) {
-	if !strings.HasSuffix(registryUrl, "/register") {
-		registryUrl = strings.TrimSuffix(registryUrl, "/") + "/register"
-	}
-
-	// Auto-fill timestamps and location if omitted
+// FillServiceDefaults sets the timestamp, location and FQSN of svc when they are omitted.
+func FillServiceDefaults(svc *models.Service) {
 	if svc.Timestamp.IsZero() {
 		svc.Timestamp = time.Now().UTC()
 	}
@@ -62,6 +57,16 @@ func RegisterServiceWithRetry(svc models.Service, registryUrl string) {
 	if svc.Name == "" {
 		svc.Name = svc.BuildFQSN()
 	}
+}
+
+// RegisterServiceWithRetry registers a fully populated models.Service with retry logic.
+func RegisterServiceWithRetry(svc models.Service, registryUrl string) {
+	if !strings.HasSuffix(registryUrl, "/register") {
+		registryUrl = strings.TrimSuffix(registryUrl, "/") + "/register"
+	}
+
+	// Auto-fill timestamps and location if omitted
+	FillServiceDefaults(&svc)
 
 	jsonBody, err := json.Marshal(svc)
 	if err != nil {
@@ -82,6 +87,22 @@ func RegisterServiceWithRetry(svc models.Service, registryUrl string) {
 		}
 		log.Println("Registry not available yet, retrying in 500ms...")
 		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// RegisterSignedWithRetry registers svc with an Ed25519-signed request (protected kinds such as
+// storage-replica), retrying until the registry accepts it. Each attempt is signed afresh, so
+// a retry is never rejected as a replay.
+func RegisterSignedWithRetry(svc models.Service, writer *RegistryWriter) {
+	FillServiceDefaults(&svc)
+	for {
+		err := writer.Register(svc)
+		if err == nil {
+			log.Printf("Successfully registered service '%s' (FQSN: %s) with registry (signed by key %q).\n", svc.ID, svc.Name, writer.KeyID)
+			return
+		}
+		log.Printf("Signed registration of '%s' not accepted yet (%v), retrying in 1s...\n", svc.ID, err)
+		time.Sleep(time.Second)
 	}
 }
 

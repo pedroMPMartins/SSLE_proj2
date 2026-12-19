@@ -6,6 +6,13 @@ global:
 rule_files:
   - "prometheus_alerts.yml"
 
+# Project 2: alerts on the ingestion gateway reach the MTD controller through Alertmanager
+# (monitoring/alertmanager.yml), which runs next to Prometheus.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['localhost:9093']
+
 scrape_configs:
   # 1. Prometheus self-monitoring
   - job_name: 'prometheus'
@@ -39,3 +46,25 @@ scrape_configs:
     scrape_interval: 5s
     static_configs:
       - targets: ['127.0.0.1:9091', 'localhost:9091']
+
+  # 5. Project 2: MTD controller metrics (rotations, failures, suppressed triggers, endpoint age).
+  #    deploy.sh replaces __MTD_CONTROLLER_ADDR__ with the controller address on the Incus bridge.
+  - job_name: 'mtd_controller'
+    scrape_interval: 5s
+    static_configs:
+      - targets: ['__MTD_CONTROLLER_ADDR__']
+        labels:
+          environment: 'ssle-lab'
+          tier: 'mtd'
+
+  # 6. Project 2: the moving ingestion gateway. Its address changes on every rotation, so the
+  #    targets come from the controller (http_sd), which lists the active and draining instances
+  #    with the labels service="ingestion", mtd_role, pool_member and service_id.
+  - job_name: 'ingestion_mtd'
+    scrape_interval: 5s
+    http_sd_configs:
+      - url: 'http://__MTD_CONTROLLER_ADDR__/sd'
+        refresh_interval: 5s
+        authorization:
+          type: Bearer
+          credentials: '__MTD_TRIGGER_TOKEN__'

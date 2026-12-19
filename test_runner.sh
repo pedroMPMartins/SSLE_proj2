@@ -84,7 +84,10 @@ print_header "SSLE SOA & Monitoring Automated Test Suite"
 # ------------------------------------------------------------------------------
 # Isolated High-Range TCP Ports:
 TEST_REGISTRY_PORT="15050"
-TEST_INGESTION_PORT="15001"
+# The ingestion gateway has no fixed port: the MTD controller moves it within this range
+TEST_MTD_PORT="17070"
+TEST_MTD_PORT_MIN="25000"
+TEST_MTD_PORT_MAX="25999"
 # BFT storage replicas r1..r4 (n = 4, f = 1), each a separate process with its own database
 TEST_REPLICA_PORTS=("15021" "15022" "15023" "15024")
 TEST_ANALYTICS_PORT="15003"
@@ -93,7 +96,8 @@ TEST_HEALTH_EXP_PORT="18000"
 TEST_DIAG_EXP_PORT="18001"
 
 TEST_REGISTRY_URL="http://127.0.0.1:${TEST_REGISTRY_PORT}"
-TEST_INGESTION_URL="http://127.0.0.1:${TEST_INGESTION_PORT}"
+TEST_MTD_URL="http://127.0.0.1:${TEST_MTD_PORT}"
+TEST_INGESTION_URL="" # resolved through a signed registry lookup (refresh_test_ingestion_url)
 TEST_REPLICA_URLS=()
 for p in "${TEST_REPLICA_PORTS[@]}"; do
     TEST_REPLICA_URLS+=("http://127.0.0.1:${p}")
@@ -105,12 +109,16 @@ TEST_DIAG_EXP_URL="http://127.0.0.1:${TEST_DIAG_EXP_PORT}"
 
 TEST_ADMIN_TOKEN="test-admin-secret-ssle-987"
 TEST_BLOCKED_DEVICE="test-blocked-bot"
+# Shared sensor key: signs ingestion payloads (Guide 5) and registry lookups of the moving gateway
+HMAC_SECRET="ssle-runner-secret-key-123"
+TEST_MTD_TOKEN="test-mtd-trigger-token-456"
 
 # Create a dedicated, isolated temporary test workspace
 TEST_TMP_DIR=$(mktemp -d /tmp/ssle_test_XXXXXX)
 TEST_BIN_DIR="${TEST_TMP_DIR}/bin"
 TEST_BFT_KEY_DIR="${TEST_TMP_DIR}/bft_keys"
-mkdir -p "${TEST_BIN_DIR}"
+TEST_MTD_DIR="${TEST_TMP_DIR}/mtd"
+mkdir -p "${TEST_BIN_DIR}" "${TEST_MTD_DIR}"
 
 log_info "Isolated test workspace created at: ${TEST_TMP_DIR}"
 log_info "BFT replica databases and keys:      ${TEST_TMP_DIR}/replica_r*.db, ${TEST_BFT_KEY_DIR}"
@@ -123,7 +131,16 @@ cleanup() {
     echo ""
     log_info "Cleaning up isolated test infrastructure (workspace: ${TEST_TMP_DIR})..."
 
-    # 1. Terminate tracked background test processes
+    # 1. Stop the MTD controller first: it deregisters and stops its ingestion instances
+    if [ -n "${MTD_PID:-}" ] && kill -0 "$MTD_PID" 2>/dev/null; then
+        kill "$MTD_PID" 2>/dev/null || true
+        for _ in {1..20}; do
+            kill -0 "$MTD_PID" 2>/dev/null || break
+            sleep 0.5
+        done
+    fi
+
+    # Terminate the other tracked background test processes
     for pid in "${TEST_PIDS[@]}"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
@@ -131,7 +148,7 @@ cleanup() {
     done
 
     # 2. Safety purge on isolated test ports only (never touches dev ports 5050, 5001-5003)
-    for p in "$TEST_REGISTRY_PORT" "$TEST_INGESTION_PORT" "${TEST_REPLICA_PORTS[@]}" \
+    for p in "$TEST_REGISTRY_PORT" "$TEST_MTD_PORT" "${TEST_REPLICA_PORTS[@]}" \
              "$TEST_ANALYTICS_PORT" "$TEST_TEMP_PORT" "$TEST_HEALTH_EXP_PORT" "$TEST_DIAG_EXP_PORT"; do
         if command -v fuser &>/dev/null; then
             fuser -k -s "${p}/tcp" 2>/dev/null || true
@@ -149,7 +166,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # Pre-flight purge of residual test ports (idempotency guarantee)
-for p in "$TEST_REGISTRY_PORT" "$TEST_INGESTION_PORT" "${TEST_REPLICA_PORTS[@]}" \
+for p in "$TEST_REGISTRY_PORT" "$TEST_MTD_PORT" "${TEST_REPLICA_PORTS[@]}" \
          "$TEST_ANALYTICS_PORT" "$TEST_TEMP_PORT" "$TEST_HEALTH_EXP_PORT" "$TEST_DIAG_EXP_PORT"; do
     if command -v fuser &>/dev/null; then
         fuser -k -s "${p}/tcp" 2>/dev/null || true
@@ -157,12 +174,54 @@ for p in "$TEST_REGISTRY_PORT" "$TEST_INGESTION_PORT" "${TEST_REPLICA_PORTS[@]}"
 done
 
 # ------------------------------------------------------------------------------
+# Registry & MTD Helpers
+# ------------------------------------------------------------------------------
+# signed_registry_get <path>: registry lookup signed with the sensors' HMAC key. The hardened
+# registry only reveals the moving ingestion gateway to signed lookups.
+signed_registry_get() {
+    local path="$1"
+    local headers
+    headers=$(python3 -c "
+import hmac, hashlib, time, sys
+ts = str(int(time.time()))
+sig = hmac.new(sys.argv[1].encode(), (ts + '.GET ' + sys.argv[2]).encode(), hashlib.sha256).hexdigest()
+print(ts, sig)
+" "$HMAC_SECRET" "$path")
+    curl -s -m 3 -H "X-Signature-Timestamp: ${headers%% *}" -H "X-Signature: ${headers##* }" "${TEST_REGISTRY_URL}${path}"
+}
+
+# refresh_test_ingestion_url: re-resolves TEST_INGESTION_URL to the current gateway endpoint
+refresh_test_ingestion_url() {
+    local url=""
+    for _ in {1..20}; do
+        url=$(signed_registry_get "/services/ingestion" | jq -r '.[0].url // empty' 2>/dev/null)
+        if [ -n "$url" ]; then
+            break
+        fi
+        sleep 0.5
+    done
+    TEST_INGESTION_URL="$url"
+    log_info "Moving ingestion gateway currently at ${TEST_INGESTION_URL:-<not found>}"
+}
+
+# mtd_api <method> <path> [json body]: calls the MTD controller with the bearer token
+mtd_api() {
+    curl -s -m 15 -X "$1" -H "Authorization: Bearer ${TEST_MTD_TOKEN}" -H "Content-Type: application/json" \
+        ${3:+-d "$3"} "${TEST_MTD_URL}$2"
+}
+
+# mtd_active <jq field>: a field of the controller's active endpoint (url, service_id, member)
+mtd_active() {
+    mtd_api GET /status | jq -r ".active.$1 // empty" 2>/dev/null
+}
+
+# ------------------------------------------------------------------------------
 # Step 1: Tooling and Environment Validation
 # ------------------------------------------------------------------------------
 print_header "Step 1: Tooling & Environment Verification"
 TOOLING_VALID=true
 
-for tool in go curl jq; do
+for tool in go curl jq python3; do
     if command -v "$tool" &>/dev/null; then
         log_success "Required tool '$tool' is available ($(command -v "$tool"))."
     else
@@ -193,6 +252,7 @@ SERVICES_TO_BUILD=(
     "diagnostics_exporter:./cmd/diagnostics_exporter"
     "pushgateway_publisher:./cmd/pushgateway_publisher"
     "bft_keygen:./cmd/bft_keygen"
+    "mtd_controller:./cmd/mtd_controller"
 )
 
 BUILD_FAIL=false
@@ -235,6 +295,24 @@ else
     FAILED_STEPS+=("Go Unit Tests (internal/bft)")
 fi
 
+log_info "Executing hardened registry unit tests (signed writes, replica binding, concealed discovery)..."
+if go test -v ./internal/registry; then
+    log_success "Registry unit tests (internal/registry) passed."
+else
+    log_error "Registry unit tests failed!"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Go Unit Tests (internal/registry)")
+fi
+
+log_info "Executing MTD controller unit tests (rotation, traffic continuity, reactive triggers)..."
+if go test -v ./internal/mtd; then
+    log_success "MTD controller unit tests (internal/mtd) passed."
+else
+    log_error "MTD controller unit tests failed!"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Go Unit Tests (internal/mtd)")
+fi
+
 log_info "Executing subsystem integration & validation unit tests..."
 if go test -v ./tests; then
     log_success "Subsystem unit tests (tests/) passed."
@@ -250,16 +328,7 @@ fi
 print_header "Step 4: Provision Isolated Live Test Cluster"
 log_info "Starting isolated test microservices on ports ${TEST_TEMP_PORT}-${TEST_REGISTRY_PORT}..."
 
-# 1. Registry (Isolated on :15050 with test admin token)
-PORT="${TEST_REGISTRY_PORT}" \
-ADMIN_TOKEN="${TEST_ADMIN_TOKEN}" \
-ACCESS_LOG_PATH="${TEST_TMP_DIR}/registry_access.log" \
-ENABLE_RATE_LIMIT="true" \
-RATE_LIMIT_RPS="30.0" \
-"${TEST_BIN_DIR}/registry" > "${TEST_TMP_DIR}/registry.log" 2>&1 &
-TEST_PIDS+=($!)
-
-# 2. BFT storage replicas (Isolated on :15021-15024, one database each)
+# 1. Keys: BFT membership (replicas and the ingestion client) and the MTD controller key
 log_info "Generating isolated BFT membership (static replica set and Ed25519 keys)..."
 TEST_REPLICA_URL_LIST=$(IFS=,; echo "${TEST_REPLICA_URLS[*]}")
 if "${TEST_BIN_DIR}/bft_keygen" -urls "$TEST_REPLICA_URL_LIST" -clients ingestion -out "$TEST_BFT_KEY_DIR"; then
@@ -269,6 +338,30 @@ else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("BFT Membership Generation")
 fi
+log_info "Generating the MTD controller registry-signing key..."
+if "${TEST_BIN_DIR}/mtd_controller" -keygen -out "$TEST_MTD_DIR"; then
+    log_success "MTD controller key generated."
+else
+    log_error "MTD controller key generation failed!"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD Controller Key Generation")
+fi
+
+# 2. Registry (Isolated on :15050; hardened: only the controller moves ingestion, replicas sign
+#    their own entries, and only lookups signed with the sensors' key reveal the gateway)
+PORT="${TEST_REGISTRY_PORT}" \
+ADMIN_TOKEN="${TEST_ADMIN_TOKEN}" \
+BFT_CONFIG="${TEST_BFT_KEY_DIR}/bft_config.json" \
+MTD_PUBLIC_KEY="${TEST_MTD_DIR}/mtd_controller.pub" \
+DISCOVERY_HMAC_KEY="${HMAC_SECRET}" \
+ACCESS_LOG_PATH="${TEST_TMP_DIR}/registry_access.log" \
+ENABLE_RATE_LIMIT="true" \
+RATE_LIMIT_RPS="30.0" \
+"${TEST_BIN_DIR}/registry" > "${TEST_TMP_DIR}/registry.log" 2>&1 &
+TEST_PIDS+=($!)
+sleep 0.5
+
+# 3. BFT storage replicas (Isolated on :15021-15024, one database each)
 
 REPLICA_PIDS=()
 
@@ -320,23 +413,45 @@ for i in "${!TEST_REPLICA_PORTS[@]}"; do
     start_test_replica "$i"
 done
 
-# 3. Ingestion (Isolated on :15001 with active security defenses)
-PORT="${TEST_INGESTION_PORT}" \
-SERVICE_URL="${TEST_INGESTION_URL}" \
+# 4. Ingestion under the MTD controller (controller on :17070; the gateway moves within
+#    :25000-25999). Proactive rotation is disabled so that the BFT step sees a stable endpoint;
+#    Step 8 drives the rotations explicitly.
+cat > "${TEST_MTD_DIR}/ingestion.env" << ENVEOF
+REGISTRY_URL=${TEST_REGISTRY_URL}
+BFT_CONFIG=${TEST_BFT_KEY_DIR}/bft_config.json
+BFT_CLIENT_ID=ingestion
+BFT_PRIVATE_KEY=${TEST_BFT_KEY_DIR}/ingestion.key
+ACCESS_LOG_PATH=${TEST_TMP_DIR}/ingestion_access.log
+ENABLE_RATE_LIMIT=true
+RATE_LIMIT_RPS=5.0
+ENABLE_INPUT_VALIDATION=true
+ENABLE_SHELLSHOCK_DEFENSE=true
+MIN_TEMP=-50.0
+MAX_TEMP=100.0
+BLOCKED_DEVICES=${TEST_BLOCKED_DEVICE}
+MTD_DRAIN_SECS=2
+ENVEOF
+TEST_MTD_OVERLAP_SECS=3
+TEST_MTD_DRAIN_SECS=2
+TEST_MTD_COOLDOWN_SECS=5
+PORT="${TEST_MTD_PORT}" \
+MTD_LISTEN_ADDR="127.0.0.1" \
+MTD_BACKEND="local" \
+MTD_INGESTION_BINARY="${TEST_BIN_DIR}/ingestion" \
+MTD_INGESTION_ENV_FILE="${TEST_MTD_DIR}/ingestion.env" \
+MTD_LOG_DIR="${TEST_MTD_DIR}" \
 REGISTRY_URL="${TEST_REGISTRY_URL}" \
-BFT_CONFIG="${TEST_BFT_KEY_DIR}/bft_config.json" \
-BFT_CLIENT_ID="ingestion" \
-BFT_PRIVATE_KEY="${TEST_BFT_KEY_DIR}/ingestion.key" \
-ACCESS_LOG_PATH="${TEST_TMP_DIR}/ingestion_access.log" \
-ENABLE_RATE_LIMIT="true" \
-RATE_LIMIT_RPS="5.0" \
-ENABLE_INPUT_VALIDATION="true" \
-ENABLE_SHELLSHOCK_DEFENSE="true" \
-MIN_TEMP="-50.0" \
-MAX_TEMP="100.0" \
-BLOCKED_DEVICES="${TEST_BLOCKED_DEVICE}" \
-"${TEST_BIN_DIR}/ingestion" > "${TEST_TMP_DIR}/ingestion.log" 2>&1 &
-TEST_PIDS+=($!)
+MTD_PRIVATE_KEY="${TEST_MTD_DIR}/mtd_controller.key" \
+MTD_TRIGGER_TOKEN="${TEST_MTD_TOKEN}" \
+MTD_PORT_MIN="${TEST_MTD_PORT_MIN}" \
+MTD_PORT_MAX="${TEST_MTD_PORT_MAX}" \
+MTD_INTERVAL_SECS="0" \
+MTD_OVERLAP_SECS="${TEST_MTD_OVERLAP_SECS}" \
+MTD_DRAIN_SECS="${TEST_MTD_DRAIN_SECS}" \
+MTD_REACTIVE_COOLDOWN_SECS="${TEST_MTD_COOLDOWN_SECS}" \
+MTD_EVENT_LOG="${TEST_TMP_DIR}/mtd_events.log" \
+"${TEST_BIN_DIR}/mtd_controller" > "${TEST_TMP_DIR}/mtd_controller.log" 2>&1 &
+MTD_PID=$!
 
 # 4. Analytics (Isolated on :15003, BFT snapshot reads)
 PORT="${TEST_ANALYTICS_PORT}" \
@@ -349,18 +464,34 @@ RATE_LIMIT_RPS="30.0" \
 "${TEST_BIN_DIR}/analytics" > "${TEST_TMP_DIR}/analytics.log" 2>&1 &
 TEST_PIDS+=($!)
 
-# 5. Temperature Sensor (Isolated on :15000 emitting to test ingestion)
-PORT="${TEST_TEMP_PORT}" \
-SERVICE_URL="${TEST_TEMP_URL}" \
-REGISTRY_URL="${TEST_REGISTRY_URL}" \
-INGEST_URL="${TEST_INGESTION_URL}" \
-"${TEST_BIN_DIR}/temperature" > "${TEST_TMP_DIR}/temperature.log" 2>&1 &
-TEST_PIDS+=($!)
+# 6. Temperature Sensor (Isolated on :15000; finds the moving gateway through signed lookups)
+TEMP_PID=""
+# start_test_sensor <send interval ms> <endpoint cache TTL s>: (re)starts the sensor
+start_test_sensor() {
+    if [ -n "$TEMP_PID" ]; then
+        kill "$TEMP_PID" 2>/dev/null || true
+        wait "$TEMP_PID" 2>/dev/null || true
+    fi
+    PORT="${TEST_TEMP_PORT}" \
+    SERVICE_URL="${TEST_TEMP_URL}" \
+    REGISTRY_URL="${TEST_REGISTRY_URL}" \
+    HMAC_SECRET_KEY="${HMAC_SECRET}" \
+    SEND_INTERVAL_MS="$1" \
+    INGEST_CACHE_TTL_SECS="$2" \
+    "${TEST_BIN_DIR}/temperature" >> "${TEST_TMP_DIR}/temperature.log" 2>&1 &
+    TEMP_PID=$!
+    TEST_PIDS+=($TEMP_PID)
+}
+start_test_sensor 5000 8
+
+log_info "Waiting for the MTD controller to start and register the first ingestion instance..."
+refresh_test_ingestion_url
 
 log_info "Waiting for isolated test cluster to report healthy (timeout 15s)..."
 CLUSTER_READY=true
 PROBE_ENDPOINTS=(
     "Registry:${TEST_REGISTRY_URL}/health"
+    "MTD-Controller:${TEST_MTD_URL}/health"
     "Storage-r1:${TEST_REPLICA_URLS[0]}/health"
     "Storage-r2:${TEST_REPLICA_URLS[1]}/health"
     "Storage-r3:${TEST_REPLICA_URLS[2]}/health"
@@ -394,10 +525,10 @@ if [ "$CLUSTER_READY" = false ]; then
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Isolated Test Cluster Provisioning")
 else
-    log_info "Verifying all microservices have completed registration with Registry..."
+    log_info "Verifying all microservices have completed registration with Registry (signed lookup)..."
     ALL_REG=false
     for _ in {1..10}; do
-        REG_DATA=$(curl -s "${TEST_REGISTRY_URL}/services" || echo "{}")
+        REG_DATA=$(signed_registry_get "/services" || echo "{}")
         if echo "$REG_DATA" | grep -q '"kind":"storage-replica"' && \
            echo "$REG_DATA" | grep -q '"kind":"ingestion"' && \
            echo "$REG_DATA" | grep -q '"kind":"analytics"' && \
@@ -420,8 +551,8 @@ fi
 print_header "Step 5: End-to-End Integration Tests"
 
 # 5.1 Registry Service Discovery
-log_info "Validating dynamic service discovery in Registry..."
-REG_SERVICES=$(curl -s "${TEST_REGISTRY_URL}/services" || echo "{}")
+log_info "Validating dynamic service discovery in Registry (lookup signed with the sensors' key)..."
+REG_SERVICES=$(signed_registry_get "/services" || echo "{}")
 REG_DISCOVERY_PASS=true
 for kind in storage-replica ingestion analytics temperature; do
     if echo "$REG_SERVICES" | grep -q "\"kind\":\"$kind\""; then
@@ -431,6 +562,17 @@ for kind in storage-replica ingestion analytics temperature; do
         REG_DISCOVERY_PASS=false
     fi
 done
+
+UNSIGNED_SERVICES=$(curl -s "${TEST_REGISTRY_URL}/services" || echo "{}")
+if echo "$UNSIGNED_SERVICES" | grep -q '"kind":"ingestion"'; then
+    log_error "Unsigned GET /services revealed the moving ingestion gateway!"
+    REG_DISCOVERY_PASS=false
+elif echo "$UNSIGNED_SERVICES" | grep -q '"kind":"storage-replica"'; then
+    log_success "Unsigned catalog lists the other services but conceals the moving ingestion gateway."
+else
+    log_error "Unsigned GET /services returned an unexpected catalog: ${UNSIGNED_SERVICES}"
+    REG_DISCOVERY_PASS=false
+fi
 
 if [ "$REG_DISCOVERY_PASS" = false ]; then
     OVERALL_SUCCESS=false
@@ -754,12 +896,14 @@ fi
 # 6.8 Guide 5 Threat 3: Route & Signals Hijacking / MitM Tampering Defense
 log_info "Testing Guide 5 Threat 3: Route & Signals Hijacking / MitM Tampering Defense..."
 HMAC_PORT="15011"
-HMAC_SECRET="ssle-runner-secret-key-123"
 HMAC_LOG="${TEST_TMP_DIR}/hmac_ingestion_access.log"
 
+# A standalone gateway for this test only: MTD_MANAGED keeps it out of the registry, where
+# only the MTD controller may register ingestion endpoints.
 PORT="${HMAC_PORT}" \
 SERVICE_URL="http://127.0.0.1:${HMAC_PORT}" \
 REGISTRY_URL="${TEST_REGISTRY_URL}" \
+MTD_MANAGED="true" \
 BFT_CONFIG="${TEST_BFT_KEY_DIR}/bft_config.json" \
 BFT_CLIENT_ID="ingestion" \
 BFT_PRIVATE_KEY="${TEST_BFT_KEY_DIR}/ingestion.key" \
@@ -1102,20 +1246,311 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# Step 8: Monitoring & Exporters Validation
+# Step 8: Moving Target Defense on the Ingestion Gateway (Live Cluster)
 # ------------------------------------------------------------------------------
-print_header "Step 8: Prometheus Monitoring & Exporters Test"
+print_header "Step 8: Moving Target Defense on the Ingestion Gateway"
+
+MTD_SETTLE_SECS=$((TEST_MTD_OVERLAP_SECS + TEST_MTD_DRAIN_SECS + 1))
+
+# http_code <url>: HTTP status of GET <url>/health, 000 when nothing answers
+http_code() {
+    curl -s -o /dev/null -m 1 -w "%{http_code}" "$1/health"
+}
+
+# sensor_counter <field>: a counter from the sensor's /status
+sensor_counter() {
+    curl -s -m 2 "${TEST_TEMP_URL}/status" | jq -r ".$1 // 0" 2>/dev/null
+}
+
+# alertmanager_payload <instance host:port>: a firing IngestionRequestFlood notification
+alertmanager_payload() {
+    echo "{\"status\":\"firing\",\"alerts\":[{\"status\":\"firing\",\"labels\":{\"alertname\":\"IngestionRequestFlood\",\"service\":\"ingestion\",\"instance\":\"$1\"}}]}"
+}
+
+# 8.1 Registry protection: only the controller can move ingestion
+log_info "8.1 Attempting rogue registry updates against the moving gateway..."
+ROGUE_PASS=true
+ACTIVE_ID=$(mtd_active service_id)
+ACTIVE_URL=$(mtd_active url)
+if [ -z "$ACTIVE_ID" ]; then
+    log_error "The MTD controller reports no active ingestion endpoint!"
+    ROGUE_PASS=false
+fi
+
+HIJACK_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${TEST_REGISTRY_URL}/register" \
+    -H "Content-Type: application/json" \
+    -d "{\"id\":\"${ACTIVE_ID}\",\"kind\":\"ingestion\",\"url\":\"http://127.0.0.1:6666\"}")
+TAKEOVER_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${TEST_REGISTRY_URL}/register" \
+    -H "Content-Type: application/json" \
+    -d "{\"id\":\"${ACTIVE_ID}\",\"kind\":\"temperature\",\"url\":\"http://127.0.0.1:6666\"}")
+ADMIN_DEL_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "${TEST_REGISTRY_URL}/register/${ACTIVE_ID}" \
+    -H "X-Admin-Token: ${TEST_ADMIN_TOKEN}")
+LOCATE_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${TEST_REGISTRY_URL}/services/locate/ingestion")
+for check in "Unsigned redirect of the active entry:${HIJACK_CODE}" \
+             "Unsigned overwrite of the active entry as another kind:${TAKEOVER_CODE}" \
+             "Deregistration of the active entry with the Project 1 admin token:${ADMIN_DEL_CODE}" \
+             "Unsigned incident localization of the gateway:${LOCATE_CODE}"; do
+    if [ "${check##*:}" = "403" ]; then
+        log_success "${check%:*}: rejected (HTTP 403)."
+    else
+        log_error "${check%:*}: expected HTTP 403, got HTTP ${check##*:}!"
+        ROGUE_PASS=false
+    fi
+done
+
+ROGUE_OUT="${TEST_TMP_DIR}/rogue_register.log"
+"${TEST_BIN_DIR}/attacker" -mode rogue-register -registry "${TEST_REGISTRY_URL}" \
+    -target "http://127.0.0.1:6666" -admin-token "${TEST_ADMIN_TOKEN}" > "$ROGUE_OUT" 2>&1 || true
+ROGUE_LINES=$(grep -c '^ROGUE ' "$ROGUE_OUT")
+ROGUE_NOT_403=$(grep '^ROGUE ' "$ROGUE_OUT" | grep -vc '=403$')
+if [ "$ROGUE_LINES" -ge 7 ] && [ "$ROGUE_NOT_403" -eq 0 ]; then
+    log_success "Attacker -mode rogue-register: all ${ROGUE_LINES} rogue registry operations rejected with HTTP 403 (unsigned, case bypass, forged signature, replica hijack, unsigned discovery)."
+else
+    log_error "Attacker -mode rogue-register was not fully rejected:"
+    grep '^ROGUE ' "$ROGUE_OUT"
+    ROGUE_PASS=false
+fi
+
+STILL_URL=$(signed_registry_get "/services/ingestion" | jq -r '.[0].url // empty' 2>/dev/null)
+STILL_COUNT=$(signed_registry_get "/services/ingestion" | jq 'length' 2>/dev/null)
+if [ "$STILL_URL" = "$ACTIVE_URL" ] && [ "$STILL_COUNT" = "1" ] && \
+   [ -n "$(signed_registry_get "/services/locate/r1" | jq -r '.incident.fqsn // empty')" ]; then
+    log_success "Registry intact: the only ingestion entry is still the controller's ${ACTIVE_URL}, replica r1 still registered."
+else
+    log_error "The registry was altered by rogue updates (ingestion: ${STILL_URL:-none}, entries: ${STILL_COUNT:-?})!"
+    ROGUE_PASS=false
+fi
+if grep -q 'REGISTRY_EVENT type=rogue_register' "${TEST_TMP_DIR}/registry.log"; then
+    log_success "Registry logged the attempts as [Security Alert] REGISTRY_EVENT type=rogue_register for the SIEM."
+else
+    log_error "Registry did not log rogue_register security events!"
+    ROGUE_PASS=false
+fi
+if [ "$ROGUE_PASS" = false ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Unauthenticated Registry Updates Rejected")
+fi
+
+# 8.2 Rotations keep legitimate traffic flowing
+log_info "8.2 Restarting the sensor at 2 readings/s (endpoint cache TTL 2s) and rotating the gateway 3 times..."
+start_test_sensor 500 2
+sensor_warm() {
+    [ "$(sensor_counter readings_accepted)" -ge 3 ]
+}
+TRAFFIC_PASS=true
+if ! wait_until 15 sensor_warm; then
+    log_error "The restarted sensor is not delivering readings!"
+    TRAFFIC_PASS=false
+fi
+ACCEPTED_BEFORE=$(sensor_counter readings_accepted)
+LOST_BEFORE=$(sensor_counter readings_lost)
+RETIRED_URLS=()
+for i in 1 2 3; do
+    OLD_URL=$(mtd_active url)
+    ROT_JSON=$(mtd_api POST /rotate "{\"reason\":\"test runner rotation ${i}\"}")
+    NEW_URL=$(echo "$ROT_JSON" | jq -r '.rotation.new.url // empty' 2>/dev/null)
+    ROT_MS=$(echo "$ROT_JSON" | jq -r '.rotation.duration_ms // empty' 2>/dev/null)
+    REG_URL=$(signed_registry_get "/services/ingestion" | jq -r '.[0].url // empty' 2>/dev/null)
+    OVERLAP_CODE=$(http_code "$OLD_URL")
+    if [ -n "$NEW_URL" ] && [ "$NEW_URL" != "$OLD_URL" ] && [ "$REG_URL" = "$NEW_URL" ] && [ "$OVERLAP_CODE" = "200" ]; then
+        log_success "Rotation ${i}: ${OLD_URL} -> ${NEW_URL} in ${ROT_MS} ms (registry updated; old endpoint still serving during the ${TEST_MTD_OVERLAP_SECS}s overlap)."
+    else
+        log_error "Rotation ${i} failed (old ${OLD_URL}, new ${NEW_URL:-none}, registry ${REG_URL:-none}, old during overlap HTTP ${OVERLAP_CODE}): ${ROT_JSON}"
+        TRAFFIC_PASS=false
+    fi
+    RETIRED_URLS+=("$OLD_URL")
+    sleep "$MTD_SETTLE_SECS"
+done
+ACCEPTED_DELTA=$(( $(sensor_counter readings_accepted) - ACCEPTED_BEFORE ))
+LOST_DELTA=$(( $(sensor_counter readings_lost) - LOST_BEFORE ))
+SENSOR_RETRIES=$(sensor_counter retries)
+SENSOR_URL=$(sensor_counter ingest_url)
+if [ "$LOST_DELTA" -eq 0 ] && [ "$ACCEPTED_DELTA" -ge 15 ] && [ "$SENSOR_URL" = "$(mtd_active url)" ]; then
+    log_success "Legitimate traffic kept flowing: ${ACCEPTED_DELTA} readings accepted, 0 lost across 3 rotations (sensor retries: ${SENSOR_RETRIES}); sensor now sends to ${SENSOR_URL}."
+else
+    log_error "Legitimate traffic was disrupted: ${ACCEPTED_DELTA} accepted, ${LOST_DELTA} lost, sensor on ${SENSOR_URL:-?} (active $(mtd_active url))!"
+    TRAFFIC_PASS=false
+fi
+log_info "Restoring the sensor to its normal rate (1 reading every 5s)..."
+start_test_sensor 5000 8
+if [ "$TRAFFIC_PASS" = false ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Rotation Keeps Legitimate Traffic Flowing")
+fi
+
+# 8.3 Retired endpoints are closed
+log_info "8.3 Verifying that every retired endpoint is closed after overlap + drain..."
+CLOSED_PASS=true
+for url in "${RETIRED_URLS[@]}"; do
+    CODE=$(http_code "$url")
+    if [ "$CODE" = "000" ]; then
+        log_success "Retired endpoint ${url} is closed (connection refused)."
+    else
+        log_error "Retired endpoint ${url} still answers (HTTP ${CODE})!"
+        CLOSED_PASS=false
+    fi
+done
+RUNNING_INSTANCES=$(pgrep -f "^${TEST_BIN_DIR}/ingestion" | wc -l)
+RETIRED_EVENTS=$(grep -c 'MTD_RETIRED' "${TEST_TMP_DIR}/mtd_events.log" 2>/dev/null || echo 0)
+if [ "$RUNNING_INSTANCES" -eq 1 ] && [ "$RETIRED_EVENTS" -ge 3 ]; then
+    log_success "Exactly 1 ingestion instance is running; ${RETIRED_EVENTS} instances retired (MTD_RETIRED events)."
+else
+    log_error "Unexpected instance state: ${RUNNING_INSTANCES} ingestion processes running, ${RETIRED_EVENTS} MTD_RETIRED events!"
+    CLOSED_PASS=false
+fi
+if [ "$CLOSED_PASS" = false ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Old Endpoint Closed")
+fi
+
+# 8.4 Reactive triggers: Alertmanager and Wazuh webhooks, cooldown and filtering
+log_info "8.4 Exercising the reactive triggers (Alertmanager and Wazuh webhooks)..."
+REACTIVE_PASS=true
+NO_TOKEN_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "${TEST_MTD_URL}/rotate")
+BAD_TOKEN_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Authorization: Bearer guessed" "${TEST_MTD_URL}/trigger/wazuh" -d '{}')
+if [ "$NO_TOKEN_CODE" = "401" ] && [ "$BAD_TOKEN_CODE" = "401" ]; then
+    log_success "Controller API rejects requests without the bearer token (HTTP 401)."
+else
+    log_error "Controller API accepted an unauthenticated request (no token: ${NO_TOKEN_CODE}, wrong token: ${BAD_TOKEN_CODE})!"
+    REACTIVE_PASS=false
+fi
+
+sleep "$TEST_MTD_COOLDOWN_SECS"
+BEFORE_URL=$(mtd_active url)
+ALERT_ACTION=$(mtd_api POST /trigger/alertmanager "$(alertmanager_payload "${BEFORE_URL#http://}")" | jq -r '.action')
+active_changed() {
+    local now
+    now=$(mtd_active url)
+    [ -n "$now" ] && [ "$now" != "$BEFORE_URL" ]
+}
+if [ "$ALERT_ACTION" = "rotating" ] && wait_until 10 active_changed; then
+    log_success "Alertmanager alert on the active endpoint triggered a rotation: ${BEFORE_URL} -> $(mtd_active url)."
+else
+    log_error "Alertmanager alert on the active endpoint did not rotate (action ${ALERT_ACTION})!"
+    REACTIVE_PASS=false
+fi
+AFTER_URL=$(mtd_active url)
+REPEAT_ACTION=$(mtd_api POST /trigger/alertmanager "$(alertmanager_payload "${AFTER_URL#http://}")" | jq -r '.action')
+STALE_ACTION=$(mtd_api POST /trigger/alertmanager "$(alertmanager_payload "${BEFORE_URL#http://}")" | jq -r '.action')
+if [ "$REPEAT_ACTION" = "suppressed" ] && [ "$STALE_ACTION" = "ignored" ] && [ "$(mtd_active url)" = "$AFTER_URL" ]; then
+    log_success "Repeated alert within the ${TEST_MTD_COOLDOWN_SECS}s cooldown suppressed; alert on the retired endpoint ignored (no rotation storm)."
+else
+    log_error "Cooldown or stale-alert filtering failed (repeat: ${REPEAT_ACTION}, stale: ${STALE_ACTION})!"
+    REACTIVE_PASS=false
+fi
+
+sleep "$TEST_MTD_COOLDOWN_SECS"
+ACTIVE_MEMBER=$(mtd_active member)
+BEFORE_URL=$(mtd_active url)
+WRONG_RULE=$(mtd_api POST /trigger/wazuh "{\"rule_id\":\"100105\",\"agent_name\":\"${ACTIVE_MEMBER}\"}" | jq -r '.action')
+WRONG_AGENT=$(mtd_api POST /trigger/wazuh '{"rule_id":"100100","agent_name":"ssle-registry"}' | jq -r '.action')
+WAZUH_ACTION=$(mtd_api POST /trigger/wazuh "{\"rule_id\":\"100100\",\"agent_name\":\"${ACTIVE_MEMBER}\",\"srcip\":\"10.66.0.1\"}" | jq -r '.action')
+if [ "$WRONG_RULE" = "ignored" ] && [ "$WRONG_AGENT" = "ignored" ]; then
+    log_success "Wazuh alerts outside the rule set (100105) or from outside the pool (ssle-registry) ignored."
+else
+    log_error "Wazuh trigger filtering failed (rule 100105: ${WRONG_RULE}, agent ssle-registry: ${WRONG_AGENT})!"
+    REACTIVE_PASS=false
+fi
+if [ "$WAZUH_ACTION" = "rotating" ] && wait_until 10 active_changed; then
+    log_success "Wazuh rule 100100 (Shellshock) on the active member ${ACTIVE_MEMBER} triggered a rotation: ${BEFORE_URL} -> $(mtd_active url)."
+else
+    log_error "Wazuh rule 100100 on the active member did not rotate (action ${WAZUH_ACTION})!"
+    REACTIVE_PASS=false
+fi
+MTD_METRICS=$(curl -s "${TEST_MTD_URL}/metrics")
+if echo "$MTD_METRICS" | grep -q 'mtd_rotations_total{trigger="prometheus"} 1' && \
+   echo "$MTD_METRICS" | grep -q 'mtd_rotations_total{trigger="wazuh"} 1' && \
+   echo "$MTD_METRICS" | grep -q 'mtd_rotations_total{trigger="manual"} 3'; then
+    log_success "Controller metrics: 3 manual, 1 Prometheus and 1 Wazuh rotation (mtd_rotations_total)."
+else
+    log_error "Controller metrics do not match the rotations performed:"
+    echo "$MTD_METRICS" | grep '^mtd_rotations_total'
+    REACTIVE_PASS=false
+fi
+if [ "$REACTIVE_PASS" = false ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Reactive Triggers (Alertmanager & Wazuh)")
+fi
+
+# 8.5 Attacker: reconnaissance must scan, and a stale target is lost after the next rotation
+log_info "8.5 Attacker reconnaissance (-mode mtd-recon) and stale-endpoint attack (-mode mtd-stale)..."
+ATTACK_PASS=true
+sleep "$TEST_MTD_COOLDOWN_SECS"
+RECON_OUT="${TEST_TMP_DIR}/mtd_recon.log"
+"${TEST_BIN_DIR}/attacker" -mode mtd-recon -registry "${TEST_REGISTRY_URL}" -scan-hosts 127.0.0.1 \
+    -scan-ports "${TEST_MTD_PORT_MIN}-${TEST_MTD_PORT_MAX}" -scan-workers 200 > "$RECON_OUT" 2>&1 || true
+CURRENT_URL=$(mtd_active url)
+if grep -q '^RECON_REGISTRY_STATUS=403' "$RECON_OUT" && grep -q "^RECON_FOUND url=${CURRENT_URL} " "$RECON_OUT"; then
+    log_success "Registry refused the attacker's discovery (HTTP 403); a port scan was needed to find ${CURRENT_URL} ($(grep '^RECON_SCAN_SECONDS' "$RECON_OUT" | cut -d= -f2)s for $((TEST_MTD_PORT_MAX - TEST_MTD_PORT_MIN + 1)) ports)."
+else
+    log_error "Reconnaissance did not behave as expected:"
+    grep '^RECON_' "$RECON_OUT"
+    ATTACK_PASS=false
+fi
+
+STALE_OUT="${TEST_TMP_DIR}/mtd_stale.log"
+"${TEST_BIN_DIR}/attacker" -mode mtd-stale -scan-hosts 127.0.0.1 -scan-ports "${TEST_MTD_PORT_MIN}-${TEST_MTD_PORT_MAX}" \
+    -scan-workers 200 -duration 14 -concurrency 2 -delay 50 > "$STALE_OUT" 2>&1 &
+STALE_PID=$!
+sleep 3
+mtd_api POST /rotate '{"reason":"test runner: move away from the attacker"}' > /dev/null
+wait "$STALE_PID" 2>/dev/null || true
+if grep -q '^STALE_RESULT=target_lost' "$STALE_OUT"; then
+    log_success "Stale attack lost its target $(grep '^STALE_TARGET_LOST_AT_SECS' "$STALE_OUT" | cut -d= -f2)s in, after the rotation (answered: $(grep '^STALE_ANSWERED' "$STALE_OUT" | cut -d= -f2), connection errors: $(grep '^STALE_CONN_ERRORS' "$STALE_OUT" | cut -d= -f2))."
+else
+    log_error "The stale attack kept its target after the rotation:"
+    grep '^STALE_' "$STALE_OUT"
+    ATTACK_PASS=false
+fi
+if [ "$ATTACK_PASS" = false ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Attacker Reconnaissance & Stale Endpoint")
+fi
+
+# 8.6 Rotation audit log
+log_info "8.6 Verifying the rotation audit log (old endpoint, new endpoint, trigger, timestamp)..."
+EVENTS="${TEST_TMP_DIR}/mtd_events.log"
+AUDIT_PASS=true
+for trig in initial manual prometheus wazuh; do
+    if ! grep -E "^[0-9T:-]+Z MTD_ROTATION seq=[0-9]+ trigger=${trig} .*old=[^ ]+ .*new=http://127\.0\.0\.1:[0-9]+ " "$EVENTS" > /dev/null; then
+        log_error "No MTD_ROTATION line with trigger=${trig} in ${EVENTS}!"
+        AUDIT_PASS=false
+    fi
+done
+if grep -q 'MTD_TRIGGER source=prometheus .*action=suppressed' "$EVENTS" && grep -q 'MTD_TRIGGER source=wazuh .*action=ignored' "$EVENTS"; then
+    :
+else
+    log_error "Suppressed or ignored triggers are missing from the audit log!"
+    AUDIT_PASS=false
+fi
+if [ "$AUDIT_PASS" = true ]; then
+    log_success "Audit log records $(grep -c 'MTD_ROTATION' "$EVENTS") rotations, every trigger decision and every retirement. Latest:"
+    grep 'MTD_ROTATION' "$EVENTS" | tail -1
+else
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Rotation Audit Log")
+fi
+
+refresh_test_ingestion_url
+
+# ------------------------------------------------------------------------------
+# Step 9: Monitoring & Exporters Validation
+# ------------------------------------------------------------------------------
+print_header "Step 9: Prometheus Monitoring & Exporters Test"
 
 # Start Health Exporter on test port 18000
 log_info "Starting isolated Health Exporter on port ${TEST_HEALTH_EXP_PORT}..."
 PORT="${TEST_HEALTH_EXP_PORT}" \
 REGISTRY_URL="${TEST_REGISTRY_URL}" \
+HMAC_SECRET_KEY="${HMAC_SECRET}" \
 "${TEST_BIN_DIR}/health_exporter" > "${TEST_TMP_DIR}/health_exporter.log" 2>&1 &
 TEST_PIDS+=($!)
 
 # Start Diagnostics Exporter on test port 18001
 log_info "Starting isolated Diagnostics Exporter on port ${TEST_DIAG_EXP_PORT}..."
 PORT="${TEST_DIAG_EXP_PORT}" \
+REGISTRY_URL="${TEST_REGISTRY_URL}" \
+HMAC_SECRET_KEY="${HMAC_SECRET}" \
 "${TEST_BIN_DIR}/diagnostics_exporter" > "${TEST_TMP_DIR}/diagnostics_exporter.log" 2>&1 &
 TEST_PIDS+=($!)
 
@@ -1143,11 +1578,12 @@ else
     FAILED_STEPS+=("Monitoring: Diagnostics Exporter Metrics")
 fi
 
-# 7.3 Fault Management Workflow (FCAPS) & Event Correlation Engine Test
+# 9.3 Fault Management Workflow (FCAPS) & Event Correlation Engine Test
 log_info "Testing 5-Stage FCAPS Fault Management & Event Correlation Engine..."
 FCAPS_OUT="${TEST_TMP_DIR}/fcaps_report.json"
 if python3 scripts/fcaps_event_correlator.py \
     --registry "${TEST_REGISTRY_URL}" \
+    --hmac-key "${HMAC_SECRET}" \
     --health-exp "${TEST_HEALTH_EXP_URL}" \
     --diag-exp "${TEST_DIAG_EXP_URL}" \
     --access-log "${TEST_TMP_DIR}/ingestion_access.log" \
@@ -1175,9 +1611,9 @@ fi
 
 
 # ------------------------------------------------------------------------------
-# Step 9: Quantitative Scalability & Performance Benchmarks
+# Step 10: Quantitative Scalability & Performance Benchmarks
 # ------------------------------------------------------------------------------
-print_header "Step 9: Quantitative Scalability & Resource Optimization"
+print_header "Step 10: Quantitative Scalability & Resource Optimization"
 
 log_info "Executing Go Algorithmic Micro-Benchmarks (Registry & HMAC)..."
 if go test -bench=Benchmark ./tests/... -benchmem -run=^$; then
@@ -1188,6 +1624,7 @@ else
     FAILED_STEPS+=("Go Algorithmic Micro-Benchmarks")
 fi
 
+refresh_test_ingestion_url
 log_info "Executing Multi-Tier Scalability & Bandwidth Optimization Benchmark Suite..."
 SCALE_OUT="${TEST_TMP_DIR}/scalability_bench.log"
 if bash scripts/run_scalability_benchmark.sh "${TEST_REGISTRY_URL}" "${TEST_INGESTION_URL}" | tee "$SCALE_OUT"; then
