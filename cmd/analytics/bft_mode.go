@@ -15,7 +15,8 @@ import (
 //
 // Environment:
 //
-//	BFT_CONFIG  static membership (bft_config.json); analytics needs no private key
+//	BFT_CONFIG     static membership (bft_config.json); analytics needs no private key
+//	BFT_EVENT_LOG  optional file that also receives the BFT_EVENT lines (read by Wazuh)
 func runBFTMode(regEndpoint string) {
 	cfg, err := bft.LoadConfig(os.Getenv("BFT_CONFIG"))
 	if err != nil {
@@ -25,6 +26,12 @@ func runBFTMode(regEndpoint string) {
 	if err != nil {
 		log.Fatalf("[BFT] %v", err)
 	}
+
+	events, err := bft.OpenEventLog(os.Getenv("BFT_EVENT_LOG"))
+	if err != nil {
+		log.Fatalf("[BFT] %v", err)
+	}
+	defer events.Close()
 
 	go function.RegisterWithRetry(serviceID, serviceKind, serviceURL, regEndpoint)
 
@@ -42,14 +49,14 @@ func runBFTMode(regEndpoint string) {
 	mux.HandleFunc("GET /average", func(w http.ResponseWriter, r *http.Request) {
 		res, err := client.ReadAverage(context.Background())
 		if err != nil {
-			log.Printf("[BFT_EVENT] type=read_failed client=analytics error=%q\n", err.Error())
+			bft.EmitEvent(nil, events, "read_failed", "client=analytics error=%q", err.Error())
 			function.RespondJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"error": "BFT storage did not return f+1 matching snapshot replies: " + err.Error(),
 			})
 			return
 		}
 		if len(res.Divergent) > 0 {
-			log.Printf("[BFT_EVENT] type=divergent_reply client=analytics snapshot_seq=%d divergent_replicas=%v agreeing_replicas=%v\n",
+			bft.EmitEvent(nil, events, "divergent_reply", "client=analytics snapshot_seq=%d divergent_replicas=%v agreeing_replicas=%v",
 				res.Upto, res.Divergent, res.Agreeing)
 		}
 		function.RespondJSON(w, http.StatusOK, res)

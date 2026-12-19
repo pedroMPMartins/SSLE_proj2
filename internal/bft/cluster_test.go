@@ -52,6 +52,7 @@ type testCluster struct {
 	handlers []*swappableHandler
 	replicas []*Replica
 	logs     *syncBuffer
+	events   *syncBuffer // BFT_EVENT file sink shared by all replicas (as on one host)
 	client   *Client
 }
 
@@ -59,7 +60,7 @@ type testCluster struct {
 // (r1..rn) to a Byzantine mode.
 func newTestCluster(t *testing.T, n int, byz map[string]string) *testCluster {
 	t.Helper()
-	c := &testCluster{t: t, dir: t.TempDir(), byz: byz, logs: &syncBuffer{}}
+	c := &testCluster{t: t, dir: t.TempDir(), byz: byz, logs: &syncBuffer{}, events: &syncBuffer{}}
 	var urls []string
 	for i := 0; i < n; i++ {
 		h := &swappableHandler{}
@@ -115,6 +116,7 @@ func (c *testCluster) start(i int) {
 		SyncInterval:       200 * time.Millisecond,
 		Byzantine:          c.byz[id],
 		Logger:             log.New(c.logs, id+" ", log.Lmicroseconds),
+		EventLog:           NewEventLog(c.events),
 	})
 	if err != nil {
 		c.t.Fatalf("NewReplica(%s) failed: %v", id, err)

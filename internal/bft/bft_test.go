@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -577,4 +580,79 @@ func TestNewViewLetsLaggingReplicasCatchUp(t *testing.T) {
 		own, err := c.replicas[2].store.StateAt(stable.Seq)
 		return err == nil && own == stable.StateDigest
 	})
+}
+
+// ---------------------------------------------------------------------------
+// SIEM event file (BFT_EVENT_LOG)
+// ---------------------------------------------------------------------------
+
+// TestEventLogFile verifies the BFT_EVENT file sink: disabled when no path is set, shared by
+// several writers in append mode, and one tagged, timestamped line per event.
+func TestEventLogFile(t *testing.T) {
+	if el, err := OpenEventLog(""); el != nil || err != nil {
+		t.Fatalf("OpenEventLog(\"\") = %v, %v; expected a disabled (nil) sink", el, err)
+	}
+	// A nil sink only writes to the process log
+	var procLog bytes.Buffer
+	EmitEvent(log.New(&procLog, "", 0), nil, "view_change", "replica=%s", "r1")
+	if got := procLog.String(); got != "[BFT_EVENT] type=view_change replica=r1\n" {
+		t.Errorf("Unexpected process log line %q", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "logs", "bft_events.log")
+	a, err := OpenEventLog(path)
+	if err != nil {
+		t.Fatalf("OpenEventLog failed: %v", err)
+	}
+	b, err := OpenEventLog(path)
+	if err != nil {
+		t.Fatalf("Second OpenEventLog on the same file failed: %v", err)
+	}
+	EmitEvent(log.New(io.Discard, "", 0), a, "forged_message", "replica=r2 fqsn=%s claimed_sender=%s", "x.r2.storage-replica", "r3")
+	EmitEvent(log.New(io.Discard, "", 0), b, "divergent_reply", "client=ingestion seq=%d divergent_replicas=%v", 7, []string{"r4"})
+	a.Close()
+	b.Close()
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Reading the event file failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("Expected 2 event lines, got %d:\n%s", len(lines), raw)
+	}
+	want := []*regexp.Regexp{
+		regexp.MustCompile(`^\[BFT_EVENT\] ts=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ type=forged_message replica=r2 fqsn=x\.r2\.storage-replica claimed_sender=r3$`),
+		regexp.MustCompile(`^\[BFT_EVENT\] ts=\S+Z type=divergent_reply client=ingestion seq=7 divergent_replicas=\[r4\]$`),
+	}
+	for i, re := range want {
+		if !re.MatchString(lines[i]) {
+			t.Errorf("Event line %d %q does not match %s", i+1, lines[i], re)
+		}
+	}
+}
+
+// TestReplicaEventsReachEventLog verifies that a replica reports forged and rejected
+// consensus messages to the event file with the fields the Wazuh decoder extracts.
+func TestReplicaEventsReachEventLog(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+	_, attackerKey, _ := ed25519.GenerateKey(rand.Reader)
+	forged := &Message{Type: MsgCommit, View: 0, Seq: 1, Digest: Digest([]byte("x")), ReplicaID: "r3"}
+	forged.Sign(attackerKey)
+	if code := postJSON(t, c.servers[1].URL+"/bft/message", forged); code != http.StatusForbidden {
+		t.Fatalf("Forged COMMIT returned HTTP %d, expected 403", code)
+	}
+
+	events := c.events.String()
+	forgedRe := regexp.MustCompile(`(?m)^\[BFT_EVENT\] ts=\S+ type=forged_message replica=r2 fqsn=\S+\.r2\.storage-replica msg_type=COMMIT claimed_sender=r3 view=0 seq=1$`)
+	rejectedRe := regexp.MustCompile(`(?m)^\[BFT_EVENT\] ts=\S+ type=rejected_message replica=r2 fqsn=\S+ reason=bad_signature msg_type=COMMIT claimed_sender=r3 `)
+	if !forgedRe.MatchString(events) {
+		t.Errorf("No forged_message line for the impersonation of r3 in the event file:\n%s", events)
+	}
+	if !rejectedRe.MatchString(events) {
+		t.Errorf("No rejected_message reason=bad_signature line in the event file:\n%s", events)
+	}
+	if strings.Contains(events, "replica=r1 ") || strings.Contains(events, "replica=r3 ") {
+		t.Errorf("Replicas that never saw the forged message reported it:\n%s", events)
+	}
 }

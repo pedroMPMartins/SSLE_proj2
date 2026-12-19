@@ -51,6 +51,7 @@ type Options struct {
 	SyncInterval       time.Duration // how often to look for newer views and checkpoints (default 2s)
 	Byzantine          string        // one of the Byzantine* modes
 	Logger             *log.Logger
+	EventLog           *EventLog // optional BFT_EVENT file for the SIEM (nil: process log only)
 	HTTPClient         *http.Client
 }
 
@@ -261,9 +262,9 @@ func (r *Replica) Stop() {
 // ID returns the replica ID.
 func (r *Replica) ID() string { return r.id }
 
-// event writes a structured BFT_EVENT line for the SIEM.
+// event writes a structured BFT_EVENT line for the SIEM (process log and optional event file).
 func (r *Replica) event(kind, format string, args ...any) {
-	r.logger.Printf("[BFT_EVENT] type=%s replica=%s fqsn=%s %s", kind, r.id, r.opts.FQSN, fmt.Sprintf(format, args...))
+	EmitEvent(r.logger, r.opts.EventLog, kind, "replica=%s fqsn=%s %s", r.id, r.opts.FQSN, fmt.Sprintf(format, args...))
 }
 
 func (r *Replica) rejectLocked(reason string, m *Message) {

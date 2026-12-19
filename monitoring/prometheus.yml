@@ -47,7 +47,8 @@ scrape_configs:
     static_configs:
       - targets: ['127.0.0.1:9091', 'localhost:9091']
 
-  # 5. Project 2: MTD controller metrics (rotations, failures, suppressed triggers, endpoint age).
+  # 5. Project 2: MTD controller metrics (rotations, rotation latency, failures, suppressed triggers,
+  #    endpoint age, configured T and J).
   #    deploy.sh replaces __MTD_CONTROLLER_ADDR__ with the controller address on the Incus bridge.
   - job_name: 'mtd_controller'
     scrape_interval: 5s
@@ -57,7 +58,19 @@ scrape_configs:
           environment: 'ssle-lab'
           tier: 'mtd'
 
-  # 6. Project 2: the moving ingestion gateway. Its address changes on every rotation, so the
+  # 6. Project 2: BFT storage replicas (view, primary, executed sequence, checkpoints, view
+  #    changes, equivocations, state repairs and rejected messages by reason). The replica set
+  #    size n is chosen at deploy time (BFT_REPLICAS), so deploy.sh writes the target list to
+  #    bft_targets.json next to this file, with the labels service="storage" and tier="bft"
+  #    (the replica ID comes from the metrics' own replica label). The BFT alerts derive n and
+  #    f from the number of targets.
+  - job_name: 'bft_storage'
+    scrape_interval: 5s
+    file_sd_configs:
+      - files: ['/etc/prometheus/bft_targets.json']
+        refresh_interval: 30s
+
+  # 7. Project 2: the moving ingestion gateway. Its address changes on every rotation, so the
   #    targets come from the controller (http_sd), which lists the active and draining instances
   #    with the labels service="ingestion", mtd_role, pool_member and service_id.
   - job_name: 'ingestion_mtd'

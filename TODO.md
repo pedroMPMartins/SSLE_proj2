@@ -77,11 +77,13 @@
 
 ## 4. Monitoring and integration (bonus)
 
-- [ ] Add the new metrics to `monitoring/prometheus.yml` (replica health, view changes, rotations, rotation latency).
-- [ ] Add alert rules in `monitoring/prometheus_alerts.yml`, e.g. replica divergence, view change storm, and an endpoint not rotated within its expected interval.
-- [ ] Add Wazuh decoders and rules for BFT events (forged message, faulty replica) and MTD events (rotation, scan of an old endpoint).
-- [ ] Extend `scripts/fcaps_event_correlator.py` to correlate the new events.
-- [ ] Make sure Project 1 defenses (rate limiting, HMAC, Shellshock filter, firewall-drop) still work on rotated ingestion instances and alongside the replicated storage.
+- [x] Add the new metrics to `monitoring/prometheus.yml` (replica health, view changes, rotations, rotation latency).
+- [x] Add alert rules in `monitoring/prometheus_alerts.yml`, e.g. replica divergence, view change storm, and an endpoint not rotated within its expected interval.
+- [x] Add Wazuh decoders and rules for BFT events (forged message, faulty replica) and MTD events (rotation, scan of an old endpoint).
+  - The scan of an old endpoint is not detectable yet (a retired endpoint is a closed port); moved to section 10.
+- [x] Extend `scripts/fcaps_event_correlator.py` to correlate the new events.
+- [x] Make sure Project 1 defenses (rate limiting, HMAC, Shellshock filter, firewall-drop) still work on rotated ingestion instances and alongside the replicated storage.
+  - firewall-drop needs the Incus deployment (Wazuh agents and iptables); only its configuration is checked offline.
 
 
 ## 5. Evaluation (effectiveness and scalability)
@@ -134,3 +136,12 @@ Not part of the core plan. The MTD design moves only the network endpoint; build
 - [ ] Alternate base images across the ingestion pool (e.g. Ubuntu 22.04 and Debian 12), so an exploit tuned to one userland does not work on every rotation.
 - [ ] Randomized ingestion binary builds per pool member (e.g. varied build flags or linker padding), so the binaries differ between rotations.
 - [ ] Measure the extra build and deploy cost, and add the results to the report.
+
+
+## 10. Future work (only if time allows): detecting scans of retired endpoints
+
+Not part of the core plan (left out of phase 4, see `docs/design_mtd.md` section 10). A retired endpoint is a closed port, so an attacker who keeps scanning or attacking it leaves no log; today only alerts that still name a retired endpoint are visible (Wazuh rule 100306).
+
+- [ ] Keep a short-lived decoy listener on each retired member and port that answers 410 Gone and logs every hit with the source IP.
+- [ ] Add a Wazuh rule for hits on retired endpoints (alert only, never a rotation trigger, to avoid rotation storms).
+- [ ] Correlate the hits with the attacker's earlier reconnaissance in `scripts/fcaps_event_correlator.py`, and measure how long stale reconnaissance keeps being used.

@@ -1,5 +1,5 @@
 <!--
-  SSLE Project 2: Wazuh Custom Log Decoders (Practical Guide 4)
+  SSLE Project 2: Wazuh Custom Log Decoders (Practical Guide 4, BFT and MTD events)
   Location on Wazuh Manager: /var/ossec/etc/decoders/local_decoder.xml
 -->
 
@@ -13,4 +13,128 @@
   <parent>ssle-accesslog</parent>
   <regex type="pcre2">^(\S+) - - \[(\S+) \S+\] "(\S+) (\S+) (\S+)" (\d+) (\d+) "(\S*)" "(.*)"</regex>
   <order>srcip, date, action, url, protocol, id, bytes, referer, user_agent</order>
+</decoder>
+
+<!--
+  Project 2: BFT storage events (docs/design_bft.md). Written by the storage replicas and the
+  BFT clients (ingestion, analytics) to BFT_EVENT_LOG = /var/log/ssle/bft_events.log, e.g.
+    [BFT_EVENT] ts=2026-12-19T12:00:00Z type=forged_message replica=r2 fqsn=... msg_type=COMMIT claimed_sender=r3 view=0 seq=1
+    [BFT_EVENT] ts=2026-12-19T12:00:00Z type=divergent_reply client=ingestion seq=42 divergent_replicas=[r3] agreeing_replicas=[r1 r2]
+  The sibling decoders below (same name, same parent) each extract the fields they find.
+-->
+<decoder name="ssle-bft-event">
+  <prematch type="pcre2">^\[BFT_EVENT\] ts=</prematch>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> type=(\S+)</regex>
+  <order>bft_type</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> replica=(\S+) fqsn=(\S+)</regex>
+  <order>replica, fqsn</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> client=(\S+)</regex>
+  <order>bft_client</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> reason="?([\w-]+)</regex>
+  <order>reason</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> msg_type=(\S+) claimed_sender=(\S+)</regex>
+  <order>msg_type, claimed_sender</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> (?:suspected_)?primary=(\S+)</regex>
+  <order>primary</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> peer=(\S+)</regex>
+  <order>peer</order>
+</decoder>
+
+<decoder name="ssle-bft-event">
+  <parent>ssle-bft-event</parent>
+  <regex type="pcre2"> divergent_replicas=\[([^\]]*)\]</regex>
+  <order>divergent_replicas</order>
+</decoder>
+
+<!--
+  Project 2: Moving Target Defense events (docs/design_mtd.md). Written by the MTD controller
+  on the host to MTD_EVENT_LOG and read by the Wazuh manager through a read-only bind mount at
+  /var/log/ssle/mtd/mtd_events.log, e.g.
+    MTD_ROTATION ts=2026-12-19T12:00:00Z seq=3 trigger=wazuh reason="rule 100102 ..." old=http://... old_fqsn=... new=http://... new_fqsn=... duration_ms=812 attempts=1
+    MTD_TRIGGER ts=2026-12-19T12:00:05Z source=prometheus reason="IngestionRequestFlood ..." action=suppressed why=cooldown
+-->
+<decoder name="ssle-mtd-event">
+  <prematch type="pcre2">^MTD_(?:ROTATION|ROTATION_FAILED|TRIGGER|RETIRED) ts=</prematch>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2">^(MTD_\w+) </regex>
+  <order>mtd_event</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> trigger=(\S+)</regex>
+  <order>mtd_trigger</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> source=(\S+)</regex>
+  <order>mtd_source</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> action=(\S+)</regex>
+  <order>mtd_action</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> why=(\S+)</regex>
+  <order>mtd_why</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> reason="([^"]*)"</regex>
+  <order>reason</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> old=(\S+) old_fqsn=\S+ new=(\S+) new_fqsn=(\S+)</regex>
+  <order>old_endpoint, new_endpoint, new_fqsn</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> url=(\S+) member=(\S+)</regex>
+  <order>retired_endpoint, pool_member</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> path=(\S+) src=(\S+)</regex>
+  <order>url, srcip</order>
 </decoder>

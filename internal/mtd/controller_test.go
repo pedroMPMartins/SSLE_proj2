@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"simple_soa/internal/function"
 	"simple_soa/internal/models"
 	"simple_soa/internal/registry"
@@ -496,6 +497,65 @@ func TestProactiveRotationTimer(t *testing.T) {
 		gap := h[i].At.Sub(h[i-1].At)
 		if gap < 900*time.Millisecond {
 			t.Errorf("Proactive rotations closer than T - J: %v", gap)
+		}
+	}
+}
+
+// lockedBuffer is a goroutine-safe event sink.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestEventLogAndMonitoringMetrics verifies the inputs of the Wazuh MTD rules and of the
+// MTDEndpointNotRotated alert: event lines start with the event name and a UTC timestamp,
+// and the metrics expose both T and J.
+func TestEventLogAndMonitoringMetrics(t *testing.T) {
+	events := &lockedBuffer{}
+	env := newTestEnv(t, func(c *Config) {
+		c.EventLog = events
+		c.Interval = 60 * time.Second
+		c.Jitter = 20 * time.Second
+	})
+	if _, err := env.ctrl.Rotate(TriggerManual, "event log test"); err != nil {
+		t.Fatalf("Rotation failed: %v", err)
+	}
+	waitFor(t, "the old endpoint to be retired", 2*time.Second, func() bool {
+		return strings.Contains(events.String(), "MTD_RETIRED ")
+	})
+
+	text := events.String()
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^MTD_ROTATION ts=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ seq=1 trigger=initial `),
+		regexp.MustCompile(`(?m)^MTD_ROTATION ts=\S+Z seq=2 trigger=manual reason="event log test" old=http://\S+ old_fqsn=\S+ new=http://\S+ new_fqsn=\S+ duration_ms=\d+ attempts=1$`),
+		regexp.MustCompile(`(?m)^MTD_RETIRED ts=\S+Z service_id=\S+ url=http://\S+ member=p\d alive_secs=`),
+	} {
+		if !re.MatchString(text) {
+			t.Errorf("Event log does not match %s:\n%s", re, text)
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		if !strings.HasPrefix(line, "MTD_") {
+			t.Errorf("Event line does not start with the event name: %q", line)
+		}
+	}
+
+	metrics := env.ctrl.metricsText()
+	for _, want := range []string{"mtd_proactive_interval_seconds 60.000", "mtd_proactive_jitter_seconds 20.000", "# TYPE mtd_proactive_jitter_seconds gauge"} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("Metrics missing %q:\n%s", want, metrics)
 		}
 	}
 }

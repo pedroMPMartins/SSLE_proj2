@@ -1,0 +1,54 @@
+# ==============================================================================
+# SSLE Project 2: Wazuh rule samples
+# One sample per line: <expected rule ID><TAB><log line>. Every line is a single event that
+# must fire exactly that rule (frequency rules need several events and are covered by
+# scripts/check_monitoring.py instead).
+#
+# Used by:
+#   - scripts/check_monitoring.py (test_runner.sh): offline decoder and rule check
+#   - monitoring/wazuh/verify_rules.sh (deploy.sh): wazuh-logtest on the deployed manager
+# ==============================================================================
+
+# Project 1: ingestion access log
+100100	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "GET /health HTTP/1.1" 403 41 "-" "() { :; }; /bin/bash -c 'cat /etc/passwd'"
+100104	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "POST /ingest HTTP/1.1" 401 52 "-" "Go-http-client/1.1"
+100105	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "POST /ingest HTTP/1.1" 429 38 "-" "Go-http-client/1.1"
+100107	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "POST /ingest HTTP/1.1" 413 40 "-" "Go-http-client/1.1"
+
+# Project 1 and 2: registry access log
+100103	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "DELETE /register/r1 HTTP/1.1" 403 95 "-" "Go-http-client/1.1"
+100109	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "POST /register HTTP/1.1" 403 109 "-" "Go-http-client/1.1"
+100110	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "GET /services/ingestion HTTP/1.1" 403 87 "-" "Go-http-client/1.1"
+100110	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "GET /services/locate/ingestion HTTP/1.1" 403 87 "-" "curl/8.5.0"
+
+# Project 2: BFT storage replica access log
+100210	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "POST /bft/message HTTP/1.1" 403 63 "-" "Go-http-client/1.1"
+100211	10.10.10.66 - - [19/Dec/2026:12:00:00 +0000] "POST /bft/request HTTP/1.1" 403 41 "-" "Go-http-client/1.1"
+
+# Project 2: BFT events (bft_events.log on the replicas and the BFT clients)
+100201	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=forged_message replica=r2 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica msg_type=COMMIT claimed_sender=r3 view=0 seq=1
+100202	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=rejected_message replica=r1 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica reason=conflicting_prepare msg_type=PREPARE claimed_sender=r4 view=0 seq=12
+100203	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=equivocation replica=r3 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica primary=r1 view=0 seq=7 conflicting_digests=[3f2a9c1b 8d77e0aa] evidence=signed_pre_prepare_headers
+100204	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=divergent_reply client=ingestion seq=42 divergent_replicas=[r3] agreeing_replicas=[r1 r2]
+100204	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=divergent_reply client=analytics snapshot_seq=40 divergent_replicas=[r3] agreeing_replicas=[r1 r4]
+100206	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=state_divergence replica=r3 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica seq=50 own_digest=1a2b3c4d stable_digest=9e8f7a6b
+100206	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=state_repair replica=r3 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica reason=state_divergence action=reset_and_state_transfer
+100207	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=view_change replica=r2 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica from_view=0 to_view=1 suspected_primary=r1 new_primary=r2
+100209	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=write_failed client=ingestion device=temp-sensor-01 error="no f+1 matching replies before the deadline"
+100209	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=read_failed client=analytics error="no f+1 matching snapshot replies"
+100212	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=rejected_message replica=r2 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica reason=unknown_sender msg_type=PREPARE claimed_sender=r99 view=0 seq=1
+100213	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=state_transfer_rejected replica=r4 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r4.r4.storage-replica peer=r3 reason="entries do not match the stable checkpoint"
+100214	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=new_view replica=r2 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica view=1 primary=r2 reproposed=0
+100214	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=state_transfer replica=r4 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r4.r4.storage-replica peer=r1 from_seq=10 to_seq=25
+100200	[BFT_EVENT] ts=2026-12-19T12:00:00Z type=rejected_message replica=r2 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica reason=bad_signature msg_type=COMMIT claimed_sender=r3 view=0 seq=1
+
+# Project 2: MTD controller events (mtd_events.log, read by the manager)
+100301	MTD_ROTATION ts=2026-12-19T12:00:00Z seq=1 trigger=initial reason="controller start" old=none old_fqsn=none new=http://10.120.80.21:41873 new_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p1.ingestion-mtd-1.ingestion duration_ms=812 attempts=1
+100301	MTD_ROTATION ts=2026-12-19T12:01:00Z seq=2 trigger=proactive reason="timer" old=http://10.120.80.21:41873 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p1.ingestion-mtd-1.ingestion new=http://10.120.80.22:23011 new_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-mtd-2.ingestion duration_ms=640 attempts=1
+100302	MTD_ROTATION ts=2026-12-19T12:02:00Z seq=3 trigger=wazuh reason="rule 100102 from ssle-ingestion-p2 (srcip 10.120.80.99)" old=http://10.120.80.22:23011 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-mtd-2.ingestion new=http://10.120.80.23:55120 new_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p3.ingestion-mtd-3.ingestion duration_ms=701 attempts=1
+100303	MTD_ROTATION_FAILED ts=2026-12-19T12:03:00Z trigger=proactive attempt=1 member=ssle-ingestion-p1 port=30211 error="health check timed out"
+100304	MTD_TRIGGER ts=2026-12-19T12:02:05Z source=prometheus reason="IngestionRequestFlood on 10.120.80.23:55120" action=suppressed why=cooldown
+100306	MTD_TRIGGER ts=2026-12-19T12:02:30Z source=wazuh reason="rule 100106 from ssle-ingestion-p2 (srcip 10.120.80.99)" action=ignored why=not_active_endpoint
+100307	MTD_RETIRED ts=2026-12-19T12:02:15Z service_id=ingestion-mtd-2 url=http://10.120.80.22:23011 member=ssle-ingestion-p2 alive_secs=75.0
+100308	MTD_TRIGGER ts=2026-12-19T12:02:00Z source=wazuh reason="rule 100102 from ssle-ingestion-p2 (srcip 10.120.80.99)" action=rotating
+100309	MTD_TRIGGER ts=2026-12-19T12:04:00Z source=api path=/rotate src=10.120.80.99 action=rejected why=bad_token

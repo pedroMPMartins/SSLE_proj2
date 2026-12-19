@@ -1,5 +1,7 @@
 <!--
-  SSLE Project 2: Wazuh Custom Detection Rules (Practical Guide 4)
+  SSLE Project 2: Wazuh Custom Detection Rules (Practical Guide 4, BFT and MTD events)
+  Rules 100100-100108 come from Project 1. 100109-100111 (registry), 1002xx (BFT storage) and
+  1003xx (Moving Target Defense) are Project 2 alerts; none of them fires an active response.
   Location on Wazuh Manager: /var/ossec/etc/rules/local_rules.xml
 -->
 <group name="ssle,web,appsec,attack">
@@ -100,6 +102,318 @@
       <id>T1499</id>
     </mitre>
     <group>dos,payload_clamp,buffer_overflow</group>
+  </rule>
+
+</group>
+
+<!--
+  Project 2: registry hardening (docs/design_mtd.md section 6). The registry refuses unsigned or
+  forged writes of protected kinds (ingestion, storage-replica) and unsigned lookups of the
+  concealed gateway with HTTP 403, so these rules only alert. Source: registry_access.log.
+-->
+<group name="ssle,web,registry,mtd,">
+
+  <!-- Rule 100109: Rogue registry write (redirect the gateway or impersonate a replica) -->
+  <rule id="100109" level="10">
+    <if_group>web|access_log</if_group>
+    <match type="pcre2">"POST /register HTTP/[\d.]+" 403 </match>
+    <description>SSLE SIEM Alert: Unsigned or forged registry write for a protected service kind blocked (traffic redirection attempt)</description>
+    <mitre>
+      <id>T1565</id>
+      <id>T1557</id>
+    </mitre>
+    <group>rogue_registry,integrity</group>
+  </rule>
+
+  <!-- Rule 100110: Unsigned lookup of the concealed ingestion gateway -->
+  <rule id="100110" level="6">
+    <if_group>web|access_log</if_group>
+    <match type="pcre2">"GET /services(?:/[^ ]*)? HTTP/[\d.]+" 403 </match>
+    <description>SSLE SIEM Alert: Unsigned discovery of the moving ingestion gateway refused (reconnaissance)</description>
+    <mitre>
+      <id>T1590</id>
+    </mitre>
+    <group>recon,mtd</group>
+  </rule>
+
+  <!-- Rule 100111: Repeated unsigned lookups from the same IP -->
+  <rule id="100111" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>100110</if_matched_sid>
+    <same_source_ip />
+    <description>SSLE SIEM Alert: Repeated unsigned discovery of the moving ingestion gateway from the same IP (registry reconnaissance)</description>
+    <mitre>
+      <id>T1590</id>
+      <id>T1595</id>
+    </mitre>
+    <group>recon,mtd</group>
+  </rule>
+
+</group>
+
+<!--
+  Project 2: Byzantine fault tolerant storage (docs/design_bft.md). Sources: bft_events.log on
+  the replicas and on the BFT clients (decoder ssle-bft-event), and storage_access.log on the
+  replicas (403 on the consensus endpoints). The replica set tolerates up to f faulty replicas,
+  so these rules report and localize the faulty replica; they do not block anything.
+-->
+<group name="ssle,bft,">
+
+  <!-- Rule 100200: Base rule for every BFT storage event -->
+  <rule id="100200" level="3">
+    <decoded_as>ssle-bft-event</decoded_as>
+    <description>SSLE BFT: storage consensus event $(bft_type)</description>
+  </rule>
+
+  <!-- Rule 100201: Forged consensus message (signature does not verify for the claimed sender) -->
+  <rule id="100201" level="12">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^forged_message$</field>
+    <description>SSLE SIEM Alert: Forged BFT consensus message impersonating replica $(claimed_sender) rejected by $(replica)</description>
+    <mitre>
+      <id>T1557</id>
+      <id>T1565</id>
+    </mitre>
+    <group>forged_message,integrity</group>
+  </rule>
+
+  <!-- Rule 100202: Correctly signed message that breaks the protocol (Byzantine replica) -->
+  <rule id="100202" level="8">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^rejected_message$</field>
+    <field name="reason" type="pcre2">^(?:pre_prepare_not_from_primary|digest_mismatch|invalid_request|conflicts_with_executed|prepare_from_primary|invalid_primary_signature|conflicting_prepare|conflicting_commit|new_view_not_from_primary|invalid_new_view|invalid_view_change)$</field>
+    <description>SSLE SIEM Alert: BFT protocol violation ($(reason)) by replica $(claimed_sender), rejected by $(replica)</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>faulty_replica,protocol_violation</group>
+  </rule>
+
+  <!-- Rule 100203: Equivocating primary (conflicting PRE-PREPAREs, signed evidence) -->
+  <rule id="100203" level="13">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^equivocation$</field>
+    <description>SSLE SIEM Alert: BFT primary $(primary) equivocated (conflicting orderings sent to different replicas)</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>faulty_replica,equivocation</group>
+  </rule>
+
+  <!-- Rule 100204: A replica's reply disagreed with the f + 1 matching replies (faulty replica) -->
+  <rule id="100204" level="10">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^divergent_reply$</field>
+    <description>SSLE SIEM Alert: Faulty BFT replica [$(divergent_replicas)] returned a reply that disagrees with the quorum (client $(bft_client))</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>faulty_replica,divergence</group>
+  </rule>
+
+  <!-- Rule 100205: The same replica keeps diverging -->
+  <rule id="100205" level="12" frequency="3" timeframe="120">
+    <if_matched_sid>100204</if_matched_sid>
+    <same_field>divergent_replicas</same_field>
+    <description>SSLE SIEM Alert: BFT replica [$(divergent_replicas)] repeatedly returns divergent replies (persistently faulty or compromised replica)</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>faulty_replica,divergence</group>
+  </rule>
+
+  <!-- Rule 100206: A replica's own state disagreed with a stable checkpoint and was repaired -->
+  <rule id="100206" level="10">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^state_(?:divergence|repair)$</field>
+    <description>SSLE SIEM Alert: BFT replica $(replica) held a state that disagrees with a stable checkpoint (tampered or corrupted storage)</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>faulty_replica,divergence</group>
+  </rule>
+
+  <!-- Rule 100207: View change (a replica suspects the primary) -->
+  <rule id="100207" level="7">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^view_change$</field>
+    <description>SSLE BFT: replica $(replica) suspects primary $(primary) and starts a view change</description>
+    <group>view_change,availability</group>
+  </rule>
+
+  <!-- Rule 100208: View change storm (the same replica keeps starting view changes) -->
+  <rule id="100208" level="11" frequency="3" timeframe="300">
+    <if_matched_sid>100207</if_matched_sid>
+    <same_field>replica</same_field>
+    <description>SSLE SIEM Alert: BFT view change storm on replica $(replica) (primaries keep failing or being replaced)</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>view_change,availability</group>
+  </rule>
+
+  <!-- Rule 100209: No f + 1 matching replies (more than f replicas faulty or unreachable) -->
+  <rule id="100209" level="12">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^(?:write_failed|read_failed)$</field>
+    <description>SSLE SIEM Alert: BFT storage quorum unavailable, client $(bft_client) got no f+1 matching replies</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>quorum_loss,availability</group>
+  </rule>
+
+  <!-- Rule 100210: Consensus message refused with 403 (forged signature or unknown sender) -->
+  <rule id="100210" level="10">
+    <if_group>web|access_log</if_group>
+    <match type="pcre2">"POST /bft/message HTTP/[\d.]+" 403 </match>
+    <description>SSLE SIEM Alert: Forged or unauthenticated BFT consensus message sent to a storage replica</description>
+    <mitre>
+      <id>T1557</id>
+    </mitre>
+    <group>forged_message,integrity</group>
+  </rule>
+
+  <!-- Rule 100211: Client request refused with 403 (forged client signature) -->
+  <rule id="100211" level="10">
+    <if_group>web|access_log</if_group>
+    <match type="pcre2">"POST /bft/(?:request|forward) HTTP/[\d.]+" 403 </match>
+    <description>SSLE SIEM Alert: Forged BFT client request (write not signed by an authorized client) sent to a storage replica</description>
+    <mitre>
+      <id>T1565</id>
+    </mitre>
+    <group>forged_message,integrity</group>
+  </rule>
+
+  <!-- Rule 100212: Message from an identity outside the replica set -->
+  <rule id="100212" level="12">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^rejected_message$</field>
+    <field name="reason" type="pcre2">^unknown_sender$</field>
+    <description>SSLE SIEM Alert: BFT consensus message from $(claimed_sender), which is not a member of the replica set</description>
+    <mitre>
+      <id>T1557</id>
+    </mitre>
+    <group>forged_message,integrity</group>
+  </rule>
+
+  <!-- Rule 100213: A peer sent an invalid state during state transfer -->
+  <rule id="100213" level="8">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^state_transfer_rejected$</field>
+    <description>SSLE SIEM Alert: BFT replica $(replica) rejected an invalid state transfer from $(peer)</description>
+    <group>faulty_replica,state_transfer</group>
+  </rule>
+
+  <!-- Rule 100214: Recovery and view progress (informational) -->
+  <rule id="100214" level="3">
+    <if_sid>100200</if_sid>
+    <field name="bft_type" type="pcre2">^(?:new_view|view_adopted|state_transfer|request_timeout|view_change_timeout)$</field>
+    <description>SSLE BFT: replica $(replica) recovery or view progress ($(bft_type))</description>
+    <group>recovery</group>
+  </rule>
+
+</group>
+
+<!--
+  Project 2: Moving Target Defense (docs/design_mtd.md). Source: mtd_events.log, written by the
+  MTD controller on the host and read by the manager (decoder ssle-mtd-event). The rotation
+  itself is triggered by the detections above (active response mtd-rotate); these rules record
+  the rotations, failures and trigger decisions, and never trigger a rotation themselves.
+-->
+<group name="ssle,mtd,">
+
+  <!-- Rule 100300: Base rule for every MTD controller event -->
+  <rule id="100300" level="3">
+    <decoded_as>ssle-mtd-event</decoded_as>
+    <description>SSLE MTD: controller event $(mtd_event)</description>
+  </rule>
+
+  <!-- Rule 100301: Scheduled or manual rotation -->
+  <rule id="100301" level="3">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_ROTATION$</field>
+    <field name="mtd_trigger" type="pcre2">^(?:initial|proactive|manual)$</field>
+    <description>SSLE MTD: ingestion gateway moved to $(new_endpoint) ($(mtd_trigger) rotation)</description>
+    <group>rotation</group>
+  </rule>
+
+  <!-- Rule 100302: Reactive rotation after an attack was detected -->
+  <rule id="100302" level="7">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_ROTATION$</field>
+    <field name="mtd_trigger" type="pcre2">^(?:prometheus|wazuh)$</field>
+    <description>SSLE SIEM Alert: Ingestion gateway moved from $(old_endpoint) to $(new_endpoint) after a $(mtd_trigger) detection</description>
+    <group>rotation,reactive</group>
+  </rule>
+
+  <!-- Rule 100303: Rotation attempt failed (the old endpoint stays in place) -->
+  <rule id="100303" level="10">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_ROTATION_FAILED$</field>
+    <description>SSLE SIEM Alert: MTD rotation attempt failed ($(mtd_trigger)); the gateway stays at its current endpoint</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>rotation_failure,availability</group>
+  </rule>
+
+  <!-- Rule 100304: Trigger suppressed by the cooldown or an ongoing rotation -->
+  <rule id="100304" level="5">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_TRIGGER$</field>
+    <field name="mtd_action" type="pcre2">^suppressed$</field>
+    <description>SSLE MTD: $(mtd_source) trigger suppressed ($(mtd_why))</description>
+    <group>trigger</group>
+  </rule>
+
+  <!-- Rule 100305: Many suppressed triggers (alerts set off on purpose to force rotations) -->
+  <rule id="100305" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>100304</if_matched_sid>
+    <description>SSLE SIEM Alert: MTD rotation storm attempt (triggers keep arriving during the cooldown)</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>trigger,availability</group>
+  </rule>
+
+  <!-- Rule 100306: Trigger ignored (alert about an endpoint that is no longer active, or from
+       a source that is not the active pool member) -->
+  <rule id="100306" level="5">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_TRIGGER$</field>
+    <field name="mtd_action" type="pcre2">^ignored$</field>
+    <description>SSLE MTD: $(mtd_source) trigger ignored ($(mtd_why)); the attack targets a stale or inactive endpoint</description>
+    <group>trigger,stale_target</group>
+  </rule>
+
+  <!-- Rule 100307: Old endpoint drained and closed -->
+  <rule id="100307" level="3">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_RETIRED$</field>
+    <description>SSLE MTD: retired endpoint $(retired_endpoint) on $(pool_member) closed</description>
+    <group>retirement</group>
+  </rule>
+
+  <!-- Rule 100308: Trigger accepted, rotation starting -->
+  <rule id="100308" level="3">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_TRIGGER$</field>
+    <field name="mtd_action" type="pcre2">^rotating$</field>
+    <description>SSLE MTD: $(mtd_source) trigger accepted, rotating the ingestion gateway</description>
+    <group>trigger</group>
+  </rule>
+
+  <!-- Rule 100309: Unauthenticated call to the controller API (trigger, rotate, status, sd) -->
+  <rule id="100309" level="10">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_TRIGGER$</field>
+    <field name="mtd_action" type="pcre2">^rejected$</field>
+    <description>SSLE SIEM Alert: MTD controller API call without a valid token ($(url)), attempt to force or observe rotations</description>
+    <mitre>
+      <id>T1499</id>
+      <id>T1590</id>
+    </mitre>
+    <group>trigger,unauthorized</group>
   </rule>
 
 </group>

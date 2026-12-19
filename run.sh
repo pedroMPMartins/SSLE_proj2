@@ -55,6 +55,7 @@ BFT_KEY_DIR="${DEMO_DIR}/bft_keys"
 MTD_DIR="${DEMO_DIR}/mtd"
 MTD_TRIGGER_TOKEN="ssle-demo-mtd-trigger-token"
 ANALYTICS_ACCESS_LOG_PATH="${DEMO_DIR}/analytics_access.log"
+BFT_EVENT_LOG_PATH="${DEMO_DIR}/bft_events.log"
 HMAC_SECRET="ssle-demo-shared-secret-key-32b"
 ADMIN_TOKEN="ssle-admin-secret-token-2026"
 
@@ -283,6 +284,7 @@ for i in "${!REPLICA_PORTS[@]}"; do
     BFT_PRIVATE_KEY="${BFT_KEY_DIR}/${rid}.key" \
     LOGICAL_ENV="local:storage-${rid}" \
     ACCESS_LOG_PATH="${STORAGE_ACCESS_LOG_PATH}" \
+    BFT_EVENT_LOG="${BFT_EVENT_LOG_PATH}" \
     ENABLE_RATE_LIMIT="true" \
     RATE_LIMIT_RPS="30.0" \
     ./bin/storage > "${DEMO_DIR}/storage_${rid}.log" 2>&1 &
@@ -300,6 +302,7 @@ BFT_CONFIG=${BFT_KEY_DIR}/bft_config.json
 BFT_CLIENT_ID=ingestion
 BFT_PRIVATE_KEY=${BFT_KEY_DIR}/ingestion.key
 ACCESS_LOG_PATH=${ACCESS_LOG_PATH}
+BFT_EVENT_LOG=${BFT_EVENT_LOG_PATH}
 ENABLE_RATE_LIMIT=true
 RATE_LIMIT_RPS=5.0
 ENABLE_INPUT_VALIDATION=true
@@ -338,6 +341,7 @@ SERVICE_URL="${ANALYTICS_URL}" \
 REGISTRY_URL="${REGISTRY_URL}" \
 BFT_CONFIG="${BFT_KEY_DIR}/bft_config.json" \
 ACCESS_LOG_PATH="${ANALYTICS_ACCESS_LOG_PATH}" \
+BFT_EVENT_LOG="${BFT_EVENT_LOG_PATH}" \
 ENABLE_RATE_LIMIT="true" \
 RATE_LIMIT_RPS="30.0" \
 ./bin/analytics > "${DEMO_DIR}/analytics.log" 2>&1 &
@@ -638,7 +642,14 @@ python3 ./scripts/fcaps_event_correlator.py \
     --health-exp "${HEALTH_EXP_URL}" \
     --diag-exp "${DIAG_EXP_URL}" \
     --access-log "${ACCESS_LOG_PATH}" \
-    --service "ingestion"
+    --service "ingestion" \
+    --bft-replicas "$(IFS=,; echo "${REPLICA_URLS[*]}")" \
+    --bft-event-log "${BFT_EVENT_LOG_PATH}" \
+    --storage-access-log "${STORAGE_ACCESS_LOG_PATH}" \
+    --mtd-controller "http://127.0.0.1:${PORT_MTD_CONTROLLER}" \
+    --mtd-token "${MTD_TRIGGER_TOKEN}" \
+    --mtd-event-log "${DEMO_DIR}/mtd_events.log" \
+    --registry-access-log "${REGISTRY_ACCESS_LOG_PATH}"
 
 # ------------------------------------------------------------------------------
 # STAGE 9: Quantitative Scalability & Bandwidth Optimization

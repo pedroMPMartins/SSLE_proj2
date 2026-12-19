@@ -195,7 +195,48 @@ A replica can be started with `BFT_BYZANTINE_MODE`:
   - `bft_equivocations_detected_total`
   - `bft_state_transfers_total`
 - Structured `BFT_EVENT` log lines (forged message, equivocation, divergent reply, view change, state transfer). Each names the replica FQSN so Wazuh can raise alerts, and the registry's `/services/locate` resolves the source.
-- The concrete alert rules and decoders are defined in TODO phase 4.
+
+### 10.1 Monitoring and SIEM integration (implemented in phase 4)
+
+- **Event file.** With `BFT_EVENT_LOG` set, the replicas and the BFT clients (ingestion, analytics) also append every event to a file (`/var/log/ssle/bft_events.log` in the deployment), one line per event, starting with the tag so the Wazuh pre-decoder keeps it intact:
+  `[BFT_EVENT] ts=<UTC RFC 3339> type=<event> replica=<id> fqsn=<FQSN> <fields>`.
+  The Wazuh agents of the replicas, the ingestion pool members and analytics read it.
+- **Prometheus.** Job `bft_storage` scrapes every replica; `deploy.sh` writes the targets to `/etc/prometheus/bft_targets.json`, so `n` follows `BFT_REPLICAS`. The alerts (`ssle_bft_storage_alerts`) derive `n` and `f = floor((n - 1) / 3)` from the number of targets:
+
+  | Alert | Fires when |
+  |---|---|
+  | `BFTReplicaDown` | a replica does not answer its scrape for 15 s (tolerated) |
+  | `BFTQuorumLost` | more than `f` replicas are down for 10 s |
+  | `BFTReplicaLagging` | a replica is more than 10 requests behind the most advanced one for 30 s (divergence) |
+  | `BFTViewDisagreement` | a replica stays in an older view than the others for 30 s (divergence) |
+  | `BFTStateDivergence` | a replica repaired a state that disagreed with a stable checkpoint |
+  | `BFTForgedMessages` | messages or requests failed signature verification (bad signature, unknown sender) |
+  | `BFTProtocolViolation` | correctly signed messages broke the protocol (conflicting prepare or commit, invalid new view, ...) |
+  | `BFTEquivocatingPrimary` | a primary equivocated |
+  | `BFTViewChangeStorm` | a replica started more than 3 view changes in 5 minutes |
+  | `BFTViewChangeStuck` | a view change has not completed for 30 s |
+
+  None of them carries `service="ingestion"`, so Alertmanager never sends them to the MTD controller. Unit tests: `monitoring/prometheus_alerts_test.yml`.
+- **Wazuh** (decoder `ssle-bft-event`, alert-only rules; they never fire an active response, because BFT already tolerates the fault and blocking a misattributed replica IP could cost the quorum):
+
+  | Rule | Level | Event |
+  |---|---|---|
+  | 100200 | 3 | base rule for every BFT event |
+  | 100201 | 12 | forged consensus message (signature does not verify for the claimed sender) |
+  | 100202 | 8 | correctly signed message that breaks the protocol |
+  | 100203 | 13 | equivocating primary |
+  | 100204 | 10 | a replica's reply disagreed with the `f + 1` quorum (faulty replica) |
+  | 100205 | 12 | the same replica diverged 3 times in 120 s |
+  | 100206 | 10 | state divergence or repair |
+  | 100207 | 7 | view change (a replica suspects the primary) |
+  | 100208 | 11 | the same replica started 3 view changes in 300 s |
+  | 100209 | 12 | no `f + 1` matching replies (quorum unavailable) |
+  | 100210 | 10 | `POST /bft/message` refused with 403 (access log, gives the source IP) |
+  | 100211 | 10 | `POST /bft/request` or `/bft/forward` refused with 403 (forged client request) |
+  | 100212 | 12 | message from an identity outside the replica set |
+  | 100213 | 8 | invalid state transfer rejected |
+  | 100214 | 3 | recovery and view progress (new view, state transfer, timeouts) |
+- **Correlation.** `scripts/fcaps_event_correlator.py` reads the replica metrics, the event files and the replica access log, names the suspected Byzantine replicas (divergent replies, own state repair, protocol violations, equivocation), localizes them through the registry, compares their number with `f`, and lists the automatic responses (outvoting, state repair, view change) and the recommended ones (reimage the replica).
 
 
 ## 11. Implementation decisions

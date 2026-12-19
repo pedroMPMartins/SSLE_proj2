@@ -8,6 +8,7 @@ This is the system developed for the second project of the SSLE course (Security
 ## Table of Contents
 
 - [Repository Structure](#repository-structure)
+- [Deployment](#deployment)
 
 
 ## Repository Structure
@@ -47,14 +48,17 @@ This is the system developed for the second project of the SSLE course (Security
   - **[internal/bft](internal/bft)**: simplified PBFT replica (signed consensus messages, view change, checkpoints, state transfer, Byzantine test modes) and the client library used by ingestion (writes) and analytics (snapshot reads).
 
 - **monitoring**: observability and SIEM configuration files.
-  - **[monitoring/prometheus.yml](monitoring/prometheus.yml)**: Prometheus scrape configuration and service endpoints.
-  - **[monitoring/prometheus_alerts.yml](monitoring/prometheus_alerts.yml)**: Prometheus alerting rules for latency thresholds, crashes, and resource limits.
+  - **[monitoring/prometheus.yml](monitoring/prometheus.yml)**: Prometheus scrape configuration and service endpoints, including the BFT storage replicas, the MTD controller and the moving ingestion gateway.
+  - **[monitoring/prometheus_alerts.yml](monitoring/prometheus_alerts.yml)**: Prometheus alerting rules for latency thresholds, crashes, and resource limits, the MTD reactive trigger, and the BFT storage and MTD health alerts (replica divergence, quorum loss, view change storm, endpoint not rotated in time).
+  - **[monitoring/prometheus_alerts_test.yml](monitoring/prometheus_alerts_test.yml)**: `promtool test rules` unit tests of the BFT storage and MTD health alerts.
+  - **[monitoring/alertmanager.yml](monitoring/alertmanager.yml)**: Alertmanager routing; only ingestion alerts reach the MTD controller webhook.
   - **[monitoring/deploy_monitoring.sh](monitoring/deploy_monitoring.sh)**: standalone Prometheus container deployment script.
-  - **[monitoring/wazuh](monitoring/wazuh)**: Wazuh SIEM configuration, including custom detection rules (`local_rules.xml`), decoders, and AlienVault IP reputation lists.
+  - **[monitoring/wazuh](monitoring/wazuh)**: Wazuh SIEM configuration, including custom detection rules (`local_rules.xml`), decoders, and AlienVault IP reputation lists. Project 2 adds alert-only rules for rogue registry updates (100109-100111), BFT storage events (1002xx) and MTD controller events (1003xx), the rule samples (`rule_samples.txt`) and their deploy-time check with `wazuh-logtest` (`verify_rules.sh`).
 
 - **scripts**: automated attack, benchmark, and fault management scripts.
   - **[scripts/demonstrate_three_threats.sh](scripts/demonstrate_three_threats.sh)**: unified script demonstrating all three syllabus threats (Shellshock, DDoS, and MitM).
-  - **[scripts/fcaps_event_correlator.py](scripts/fcaps_event_correlator.py)**: autonomous 5-stage FCAPS event correlation engine for incident detection and root-cause analysis.
+  - **[scripts/fcaps_event_correlator.py](scripts/fcaps_event_correlator.py)**: autonomous 5-stage FCAPS event correlation engine for incident detection and root-cause analysis. It also correlates the BFT storage (faulty replicas, forged messages, view changes, quorum loss) and MTD (reactive rotations, stale targets, rotation failures, rogue registry updates) incidents.
+  - **[scripts/check_monitoring.py](scripts/check_monitoring.py)**: offline validation of the Prometheus, Alertmanager and Wazuh configuration (structure, routing, decoder and rule emulation on samples and on the logs of a test run).
   - **[scripts/run_ddos_benchmark.sh](scripts/run_ddos_benchmark.sh)**: automated DDoS benchmark script measuring p50/p95 latencies and throughput under attack.
   - **[scripts/run_scalability_benchmark.sh](scripts/run_scalability_benchmark.sh)**: registry scale-up (up to 1,000 services) and WAN bandwidth optimization benchmark.
   - **[scripts/set_target_limits.sh](scripts/set_target_limits.sh)**: helper to set Incus CPU and memory cgroups resource limits.
@@ -78,3 +82,15 @@ This is the system developed for the second project of the SSLE course (Security
   - **[docs/proj1_report/main.pdf](docs/proj1_report/main.pdf)**: compiled Project 1 evaluation report.
   - **[docs/proj1_report/main.tex](docs/proj1_report/main.tex)**: root LaTeX source document.
   - **[docs/proj1_report/sections](docs/proj1_report/sections)**: individual LaTeX sections (Introduction, State of the Art, Architecture, Risk Management, Threats, FCAPS, Evaluation, Conclusion).
+
+
+## Deployment
+
+Deployment is done with the `deploy.sh` script (and the infrastructure can be teared down with `cleanup.sh`). However, it is better to test this in a VM, since `incus` may not be installed in the current environment and it usually (eventually) leads to problems with `docker`.
+
+As such, send the code to the VM with:
+```bash
+rsync -avz --delete ./ kali-vm:~/Desktop/ssle/
+```
+
+Then `ssh` into the VM, go to the correct directory and then deploy the infrastructure.

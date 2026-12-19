@@ -163,9 +163,46 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
   - `mtd_rotation_failures_total`
   - `mtd_current_endpoint_age_seconds`
   - `mtd_triggers_suppressed_total` (cooldown or coalesced)
+  - `mtd_proactive_interval_seconds` and `mtd_proactive_jitter_seconds` (`T` and `J`)
 - `MTD_ROTATION` and `MTD_TRIGGER` log lines for Wazuh.
 - An alert for an endpoint that has not rotated within its expected interval.
-- The concrete rules are defined in TODO phase 4.
+
+### 8.1 Monitoring and SIEM integration (implemented in phase 4)
+
+- **Event file.** `MTD_EVENT_LOG` lines start with the event name, then a UTC timestamp and the fields, so the Wazuh pre-decoder keeps them intact:
+  `MTD_ROTATION ts=<UTC RFC 3339> seq=<n> trigger=<...> reason="..." old=<url> old_fqsn=<...> new=<url> new_fqsn=<...> duration_ms=<...> attempts=<n>`.
+  The controller runs on the host, which has no Wazuh agent. `deploy.sh` writes the file to its own directory (`.mtd_state/events/`, which holds no key or token) and attaches that directory read-only to `wazuh-container` at `/var/log/ssle/mtd/`, where the manager reads it.
+- **Prometheus** (`ssle_mtd_health_alerts`; none carries `service="ingestion"`, so they never trigger a rotation):
+
+  | Alert | Fires when |
+  |---|---|
+  | `MTDControllerDown` | the controller does not answer its scrape for 15 s |
+  | `MTDEndpointNotRotated` | `T > 0` and the active endpoint is older than `T + J + 30 s` |
+  | `MTDRotationFailures` | a rotation attempt failed in the last 5 minutes |
+  | `MTDSlowRotation` | the last rotation took more than 5 s (rotation latency) |
+  | `MTDReactiveRotationStorm` | more than 5 reactive rotations in 10 minutes |
+  | `MTDTriggersSuppressed` | more than 10 triggers suppressed in 5 minutes |
+  | `MTDNoActiveGateway` | no active ingestion instance answers its scrape for 20 s |
+
+- **Wazuh** (alert-only rules; the rotation itself is still triggered by rules 100100-100108 through `mtd-rotate`):
+
+  | Rule | Level | Event |
+  |---|---|---|
+  | 100109 | 10 | unsigned or forged `POST /register` refused (redirect attempt; registry access log) |
+  | 100110 | 6 | unsigned lookup of the concealed gateway refused |
+  | 100111 | 10 | 5 unsigned lookups from the same IP in 60 s (reconnaissance) |
+  | 100300 | 3 | base rule for every controller event |
+  | 100301 | 3 | initial, proactive or manual rotation |
+  | 100302 | 7 | reactive rotation (Prometheus or Wazuh detection) |
+  | 100303 | 10 | rotation attempt failed |
+  | 100304 | 5 | trigger suppressed (cooldown or rotation in progress) |
+  | 100305 | 10 | 5 suppressed triggers in 60 s (rotation storm attempt) |
+  | 100306 | 5 | trigger ignored (alert about an endpoint that is no longer active, or a source that is not the active pool member) |
+  | 100307 | 3 | old endpoint retired |
+  | 100308 | 3 | trigger accepted, rotation starting |
+  | 100309 | 10 | controller API called without a valid token (source IP) |
+- **Correlation.** `scripts/fcaps_event_correlator.py` links attack detections to reactive rotations, and reports alerts aimed at retired endpoints, rotation failures, late rotations, rotation storms, rejected API calls and rogue registry updates.
+- **Project 1 defenses on rotated instances.** Every instance starts from the same `ingestion.env` (rate limit, input validation, blocklist, Shellshock filter, HMAC verification, access log), and every pool member runs a Wazuh agent with the `firewall-drop` response bound to `location all`. `test_runner.sh` step 8.7 rotates a gateway with the deployment settings and checks each defense on the new endpoint.
 
 
 ## 9. Validation plan (summary)
@@ -181,7 +218,7 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
 ## 10. Left out (limitations and future work)
 
 - **Build diversification** (randomized binaries, alternating base images). Only the network endpoint moves; this is listed as an optional bonus at the end of `TODO.md`.
-- **Detecting stale reconnaissance** (hits on retired endpoints as a rotation trigger). Left out to keep the design simple.
+- **Detecting stale reconnaissance** (hits on retired endpoints). Left out to keep the design simple: a retired endpoint is a closed port, so a scan of it leaves no log. Only alerts that still name a retired endpoint are visible (rule 100306). Tracked in `TODO.md` section 10.
 - **Fast re-scanning.** An attacker who re-scans faster than `T` still finds the gateway; MTD raises the attacker's cost but does not eliminate it.
 - **Single active instance.** With one active instance, the controller and the pool are availability bottlenecks. Several active instances behind discovery would be the next step.
 - **Compromised sensors.** A compromised sensor can resolve the current endpoint, since it holds the discovery key.

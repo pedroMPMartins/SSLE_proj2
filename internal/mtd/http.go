@@ -282,5 +282,8 @@ func (c *Controller) metricsText() string {
 	sb.WriteString("# HELP mtd_proactive_interval_seconds Configured proactive rotation period T (0 = disabled)\n")
 	sb.WriteString("# TYPE mtd_proactive_interval_seconds gauge\n")
 	fmt.Fprintf(&sb, "mtd_proactive_interval_seconds %.3f\n", c.cfg.Interval.Seconds())
+	sb.WriteString("# HELP mtd_proactive_jitter_seconds Configured proactive rotation jitter J (next rotation in [T-J, T+J])\n")
+	sb.WriteString("# TYPE mtd_proactive_jitter_seconds gauge\n")
+	fmt.Fprintf(&sb, "mtd_proactive_jitter_seconds %.3f\n", c.cfg.Jitter.Seconds())
 	return sb.String()
 }

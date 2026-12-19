@@ -44,6 +44,7 @@ func envUint(key string, fallback uint64) uint64 {
 //	BFT_CHECKPOINT_INTERVAL     checkpoint every K executed requests (default 50)
 //	BFT_CLIENT_WAIT_MS          how long a client request waits for execution (default 4000)
 //	BFT_SYNC_INTERVAL_MS        catch-up polling interval (default 2000)
+//	BFT_EVENT_LOG               optional file that also receives the BFT_EVENT lines (read by Wazuh)
 func runBFTMode(regEndpoint string) {
 	cfg, err := bft.LoadConfig(os.Getenv("BFT_CONFIG"))
 	if err != nil {
@@ -70,6 +71,12 @@ func runBFTMode(regEndpoint string) {
 		svc.Name = svc.BuildFQSN()
 	}
 
+	events, err := bft.OpenEventLog(os.Getenv("BFT_EVENT_LOG"))
+	if err != nil {
+		log.Fatalf("[BFT] %v", err)
+	}
+	defer events.Close()
+
 	replica, err := bft.NewReplica(bft.Options{
 		ID:                 replicaID,
 		Config:             cfg,
@@ -81,6 +88,7 @@ func runBFTMode(regEndpoint string) {
 		ClientWait:         envDuration("BFT_CLIENT_WAIT_MS", 4*time.Second),
 		SyncInterval:       envDuration("BFT_SYNC_INTERVAL_MS", 2*time.Second),
 		Byzantine:          os.Getenv("BFT_BYZANTINE_MODE"),
+		EventLog:           events,
 	})
 	if err != nil {
 		log.Fatalf("[BFT] Failed to start replica: %v", err)

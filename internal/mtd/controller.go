@@ -153,12 +153,19 @@ func New(cfg Config) *Controller {
 	}
 }
 
-// event writes a structured event line to the log and the optional event sink.
+// event writes a structured event line to the log and the optional event sink. Lines in the
+// sink start with the event name, followed by a UTC timestamp and the fields:
+//
+//	MTD_ROTATION ts=2026-12-19T12:00:00Z seq=3 trigger=manual reason="..." old=... new=...
+//
+// Starting with the event name keeps the line intact through the Wazuh pre-decoder (a leading
+// timestamp would make it parse the event name as a syslog host name).
 func (c *Controller) event(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	log.Println(line)
 	if c.cfg.EventLog != nil {
-		fmt.Fprintf(c.cfg.EventLog, "%s %s\n", time.Now().UTC().Format(time.RFC3339), line)
+		name, fields, _ := strings.Cut(line, " ")
+		fmt.Fprintf(c.cfg.EventLog, "%s ts=%s %s\n", name, time.Now().UTC().Format(time.RFC3339), fields)
 	}
 }
 

@@ -1,5 +1,6 @@
 # ==============================================================================
 # SSLE Project 2: Prometheus Alerting Rules for FCAPS Fault Management
+# (Project 1 operational alerts, the MTD reactive trigger, BFT storage and MTD health)
 # Defines anomaly detection thresholds for Stage 1 (Detecting) of the FCAPS cycle
 # ==============================================================================
 groups:
@@ -87,3 +88,227 @@ groups:
           summary: "Request flood on the ingestion gateway {{ $labels.instance }}"
           description: "Throttled or total request rate is {{ $value | printf \"%.1f\" }} req/s. The MTD controller moves the gateway to a new endpoint."
 
+
+  # Project 2: Byzantine fault tolerant storage (docs/design_bft.md). Targets come from the
+  # bft_storage job; n is the number of targets and f = floor((n - 1) / 3), so the rules hold
+  # for any BFT_REPLICAS. None of these alerts carries service="ingestion", so Alertmanager
+  # never sends them to the MTD controller.
+  - name: ssle_bft_storage_alerts
+    rules:
+      # 7. One replica stopped answering (crash or silent Byzantine replica). Tolerated while
+      #    at most f replicas are down.
+      - alert: BFTReplicaDown
+        expr: up{job="bft_storage"} == 0
+        for: 15s
+        labels:
+          severity: warning
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT storage replica {{ $labels.instance }} is unreachable"
+          description: "The replica set keeps committing while at most f replicas are down. Locate the replica with GET /services/locate/<replica id> and restart it; it catches up by state transfer."
+
+      # 8. More than f replicas are down: a 2f + 1 quorum can no longer form and writes stall.
+      - alert: BFTQuorumLost
+        expr: |
+          count(up{job="bft_storage"} == 0)
+            > on() floor((count(up{job="bft_storage"}) - 1) / 3)
+        for: 10s
+        labels:
+          severity: critical
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT storage lost its quorum ({{ $value }} replicas down, more than f)"
+          description: "More than f replicas are unreachable, so no request can commit. Safety still holds (nothing wrong is committed), but ingestion writes return 504 until enough replicas are back."
+
+      # 9. Replica divergence: a replica's executed sequence stays well behind the most advanced
+      #    replica (it is not keeping up with the agreed order or cannot catch up).
+      - alert: BFTReplicaLagging
+        expr: scalar(max(bft_last_executed_seq{job="bft_storage"})) - bft_last_executed_seq{job="bft_storage"} > 10
+        for: 30s
+        labels:
+          severity: warning
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} is {{ $value }} requests behind the others"
+          description: "The replica's executed state diverges from the rest of the replica set for more than 30s. It should catch up through checkpoints and state transfer; if not, it may be faulty or partitioned."
+
+      # 10. Replica divergence: a replica is in a different view from the most advanced replica.
+      - alert: BFTViewDisagreement
+        expr: bft_view{job="bft_storage"} != scalar(max(bft_view{job="bft_storage"}))
+        for: 30s
+        labels:
+          severity: warning
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} is stuck in view {{ $value }}"
+          description: "The other replicas moved to a newer view (new primary) and this replica did not adopt it within 30s."
+
+      # 11. Replica divergence detected and repaired: the replica's own state disagreed with a
+      #     stable checkpoint certified by 2f + 1 replicas (tampered or corrupted database).
+      - alert: BFTStateDivergence
+        expr: increase(bft_state_repairs_total{job="bft_storage"}[5m]) > 0
+        labels:
+          severity: critical
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} held a divergent state and repaired it"
+          description: "The replica's database disagreed with a stable checkpoint, so it discarded its state and recovered it by state transfer. Treat the replica's host as compromised (Wazuh rule 100206)."
+
+      # 12. Forged consensus messages or client requests: the signature does not verify, or
+      #     the sender is not a member of the replica set.
+      - alert: BFTForgedMessages
+        expr: |
+          sum by (instance, replica) (
+            increase(bft_rejected_messages_total{job="bft_storage", reason=~"bad_signature|unknown_sender|invalid_client_request|invalid_forwarded_request"}[1m])
+          ) > 0
+        labels:
+          severity: critical
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} rejected {{ $value | printf \"%.0f\" }} forged or unauthenticated messages"
+          description: "Messages claiming to come from a replica or a client failed Ed25519 verification and were dropped. The source IP is in the replica access log (Wazuh rules 100210 and 100211)."
+
+      # 13. Correctly signed messages that break the protocol: evidence of a Byzantine replica.
+      - alert: BFTProtocolViolation
+        expr: |
+          sum by (instance, replica, reason) (
+            increase(bft_rejected_messages_total{job="bft_storage", reason=~"pre_prepare_not_from_primary|digest_mismatch|invalid_request|conflicts_with_executed|prepare_from_primary|invalid_primary_signature|conflicting_prepare|conflicting_commit|new_view_not_from_primary|invalid_new_view|invalid_view_change|invalid_state_transfer"}[1m])
+          ) > 0
+        labels:
+          severity: warning
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} rejected protocol-violating messages ({{ $labels.reason }})"
+          description: "A replica sent correctly signed messages that break the protocol. The claimed sender is in the rejected_message events of the BFT event log (Wazuh rule 100202)."
+
+      # 14. A primary sent conflicting PRE-PREPAREs for the same sequence (signed evidence).
+      - alert: BFTEquivocatingPrimary
+        expr: increase(bft_equivocations_detected_total{job="bft_storage"}[2m]) > 0
+        labels:
+          severity: critical
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} detected an equivocating primary"
+          description: "The primary assigned different requests to the same sequence number. The backups move to a new view; the equivocating primary is named in the equivocation event (Wazuh rule 100203)."
+
+      # 15. View change storm: primaries keep being replaced, and every view change pauses writes.
+      - alert: BFTViewChangeStorm
+        expr: increase(bft_view_changes_total{job="bft_storage"}[5m]) > 3
+        labels:
+          severity: warning
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} started {{ $value | printf \"%.0f\" }} view changes in 5 minutes"
+          description: "Repeated primary failures, a slow or faulty primary, or a network problem keeps forcing view changes. Each one costs a pause in writes."
+
+      # 16. A view change does not complete: no new primary is installed.
+      - alert: BFTViewChangeStuck
+        expr: bft_in_view_change{job="bft_storage"} == 1
+        for: 30s
+        labels:
+          severity: critical
+          tier: bft
+          fcaps_stage: detecting
+        annotations:
+          summary: "BFT replica {{ $labels.replica }} has been in a view change for more than 30s"
+          description: "No NEW-VIEW was installed, usually because fewer than 2f + 1 replicas are reachable. Writes are stalled until the view change completes."
+
+  # Project 2: Moving Target Defense health (docs/design_mtd.md section 8). These alerts are
+  # about the controller itself and carry no service="ingestion" label, so they never trigger
+  # a rotation.
+  - name: ssle_mtd_health_alerts
+    rules:
+      # 17. The controller is down: no proactive or reactive rotation can happen.
+      - alert: MTDControllerDown
+        expr: up{job="mtd_controller"} == 0
+        for: 15s
+        labels:
+          severity: critical
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "The MTD controller is unreachable"
+          description: "While the controller is down the gateway stays at its last endpoint, so the attacker's reconnaissance stops going stale."
+
+      # 18. The endpoint was not rotated within its expected interval T + J (plus 30s for a
+      #     rotation in progress and its retries).
+      - alert: MTDEndpointNotRotated
+        expr: |
+          mtd_current_endpoint_age_seconds
+            > (mtd_proactive_interval_seconds + mtd_proactive_jitter_seconds + 30)
+          and
+          mtd_proactive_interval_seconds > 0
+        labels:
+          severity: warning
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "The ingestion endpoint has not moved for {{ $value | humanizeDuration }}"
+          description: "The active endpoint is older than T + J + 30s, so the proactive rotation is late or failing. Check the controller log and mtd_rotation_failures_total."
+
+      # 19. Rotation attempts fail (the new instance did not start, failed its health check or
+      #     could not be registered). The old endpoint stays in place.
+      - alert: MTDRotationFailures
+        expr: increase(mtd_rotation_failures_total{job="mtd_controller"}[5m]) > 0
+        labels:
+          severity: warning
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} MTD rotation attempts failed in the last 5 minutes"
+          description: "Failed attempts are retried on another pool member and port. If every attempt fails, the gateway stays at its current endpoint (Wazuh rule 100303)."
+
+      # 20. Rotation latency: time from the rotation start to the registry switch.
+      - alert: MTDSlowRotation
+        expr: mtd_last_rotation_duration_seconds{job="mtd_controller"} > 5
+        labels:
+          severity: warning
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "The last MTD rotation took {{ $value | humanizeDuration }}"
+          description: "Slow rotations widen the window in which an attacker's reconnaissance is still valid after a detected attack."
+
+      # 21. Rotation storm: many reactive rotations, possibly an attacker setting off alerts on
+      #     purpose to make the gateway move constantly (an availability cost).
+      - alert: MTDReactiveRotationStorm
+        expr: sum(increase(mtd_rotations_total{job="mtd_controller", trigger=~"prometheus|wazuh"}[10m])) > 5
+        labels:
+          severity: warning
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} reactive MTD rotations in 10 minutes"
+          description: "Alerts keep moving the gateway. The cooldown bounds the rate; correlate with the Wazuh source IPs and block them (firewall-drop) instead of rotating again."
+
+      # 22. Many triggers are coalesced by the cooldown or an ongoing rotation.
+      - alert: MTDTriggersSuppressed
+        expr: sum(increase(mtd_triggers_suppressed_total{job="mtd_controller"}[5m])) > 10
+        labels:
+          severity: info
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} MTD triggers suppressed in 5 minutes"
+          description: "Alerts arrive faster than the reactive cooldown allows rotations (Wazuh rule 100305)."
+
+      # 23. No active ingestion instance answers its scrape.
+      - alert: MTDNoActiveGateway
+        expr: absent(up{job="ingestion_mtd", mtd_role="active"} == 1)
+        for: 20s
+        labels:
+          severity: critical
+          tier: mtd
+          fcaps_stage: detecting
+        annotations:
+          summary: "No active ingestion gateway is reachable"
+          description: "The controller lists no healthy active instance. Sensors cannot deliver readings until a rotation brings one up."

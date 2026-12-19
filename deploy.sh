@@ -342,6 +342,7 @@ Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"
 Environment="BFT_REPLICA_ID=r${i}"
 Environment="BFT_PRIVATE_KEY=/etc/ssle/bft/r${i}.key"
 Environment="ACCESS_LOG_PATH=/var/log/ssle/storage_access.log"
+Environment="BFT_EVENT_LOG=/var/log/ssle/bft_events.log"
 Environment="ENABLE_RATE_LIMIT=true"
 Environment="RATE_LIMIT_RPS=30.0"
 Environment="SERVICE_REGION=pt-aveiro"
@@ -371,6 +372,7 @@ BFT_CONFIG=/etc/ssle/bft/bft_config.json
 BFT_CLIENT_ID=ingestion
 BFT_PRIVATE_KEY=/etc/ssle/bft/ingestion.key
 ACCESS_LOG_PATH=/var/log/ssle/ingestion_access.log
+BFT_EVENT_LOG=/var/log/ssle/bft_events.log
 ENABLE_RATE_LIMIT=true
 RATE_LIMIT_RPS=15.0
 ENABLE_INPUT_VALIDATION=true
@@ -409,6 +411,7 @@ Environment="SERVICE_URL=http://ssle-analytics.incus:5003"
 Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
 Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"
 Environment="ACCESS_LOG_PATH=/var/log/ssle/analytics_access.log"
+Environment="BFT_EVENT_LOG=/var/log/ssle/bft_events.log"
 Environment="ENABLE_RATE_LIMIT=true"
 Environment="RATE_LIMIT_RPS=30.0"
 Environment="SERVICE_REGION=pt-aveiro"
@@ -517,6 +520,14 @@ MTD_CONTROLLER_ADDR="${HOST_BRIDGE_IP}:${MTD_CONTROLLER_PORT}"
 MTD_CONTROLLER_URL="http://${MTD_CONTROLLER_ADDR}"
 log_info "Registry at ${REGISTRY_IP}:5050, controller API at ${MTD_CONTROLLER_URL}"
 
+# The rotation events go to their own directory, separate from the controller key and token,
+# because the Wazuh manager reads them through a read-only bind mount (Step 7).
+MTD_EVENT_DIR="${MTD_STATE_DIR}/events"
+mkdir -p "$MTD_EVENT_DIR"
+chmod 755 "$MTD_EVENT_DIR"
+touch "${MTD_EVENT_DIR}/mtd_events.log"
+chmod 644 "${MTD_EVENT_DIR}/mtd_events.log"
+
 PORT="$MTD_CONTROLLER_PORT" \
 MTD_LISTEN_ADDR="$HOST_BRIDGE_IP" \
 MTD_BACKEND="incus" \
@@ -532,7 +543,7 @@ MTD_JITTER_SECS="$MTD_JITTER_SECS" \
 MTD_OVERLAP_SECS="$MTD_OVERLAP_SECS" \
 MTD_DRAIN_SECS="$MTD_DRAIN_SECS" \
 MTD_REACTIVE_COOLDOWN_SECS="$MTD_REACTIVE_COOLDOWN_SECS" \
-MTD_EVENT_LOG="${MTD_STATE_DIR}/mtd_events.log" \
+MTD_EVENT_LOG="${MTD_EVENT_DIR}/mtd_events.log" \
 SERVICE_REGION="pt-aveiro" \
 SERVICE_ZONE="lab-ssle" \
 PHYSICAL_HOST="vm-node-1" \
@@ -591,6 +602,11 @@ if [ "$DEPLOY_MONITORING" = true ]; then
         monitoring/alertmanager.yml > "${BFT_KEY_DIR}/alertmanager.yml"
     incus file push "${BFT_KEY_DIR}/prometheus.yml" "${PROM_CONTAINER}/etc/prometheus/prometheus.yml" --mode 0640
     incus exec "$PROM_CONTAINER" -- chown root:prometheus /etc/prometheus/prometheus.yml
+    # BFT replica targets (file_sd): one per replica, so the alerts derive n and f = (n-1)/3
+    BFT_TARGETS_JSON=$(printf '"%s.incus:5002",' "${STORAGE_REPLICAS[@]}")
+    printf '[{"targets": [%s], "labels": {"service": "storage", "tier": "bft", "environment": "ssle-lab"}}]\n' \
+        "${BFT_TARGETS_JSON%,}" > "${BFT_KEY_DIR}/bft_targets.json"
+    incus file push "${BFT_KEY_DIR}/bft_targets.json" "${PROM_CONTAINER}/etc/prometheus/bft_targets.json" --mode 0644
     if [ -f "monitoring/prometheus_alerts.yml" ]; then
         incus file push monitoring/prometheus_alerts.yml "${PROM_CONTAINER}/etc/prometheus/prometheus_alerts.yml"
     fi
@@ -599,7 +615,7 @@ if [ "$DEPLOY_MONITORING" = true ]; then
 
     incus exec "$PROM_CONTAINER" -- systemctl restart prometheus-alertmanager
     incus exec "$PROM_CONTAINER" -- systemctl restart prometheus
-    log_success "Prometheus monitoring and Alertmanager (MTD webhook) deployed and active."
+    log_success "Prometheus monitoring (BFT replicas, MTD controller, moving gateway) and Alertmanager (MTD webhook) deployed and active."
 else
     log_warn "Skipping Prometheus monitoring deployment (--skip-monitoring set)."
 fi
@@ -632,6 +648,12 @@ if [ "$DEPLOY_WAZUH" = true ]; then
             apt-get install -y wazuh-manager python3
         '
     fi
+
+    # Project 2: the manager reads the MTD controller events (host) through a read-only bind
+    # mount of their directory; it holds no key or token.
+    log_info "Mounting ${MTD_EVENT_DIR} read-only into ${WAZUH_CONTAINER} at /var/log/ssle/mtd..."
+    incus config device remove "$WAZUH_CONTAINER" mtd-events >/dev/null 2>&1 || true
+    incus config device add "$WAZUH_CONTAINER" mtd-events disk source="$MTD_EVENT_DIR" path=/var/log/ssle/mtd readonly=true
 
     log_info "Pushing custom detection rules, decoders, and IP reputation list..."
     incus file push monitoring/wazuh/rules/local_rules.xml "${WAZUH_CONTAINER}/var/ossec/etc/rules/local_rules.xml"
@@ -683,6 +705,15 @@ content = re.sub(r"\s*<!-- SSLE Project 2: Moving Target Defense rotation comman
 content = re.sub(r"\s*<!-- SSLE Project 2: rotate the ingestion gateway endpoint on attack detection -->\s*<active-response>[\s\S]*?</active-response>", "", content)
 content = content.replace("</ossec_config>", mtd_command + "\n" + mtd_ar + "\n</ossec_config>", 1)
 
+# 4. Project 2: MTD controller events, read by the manager itself (decoder ssle-mtd-event)
+mtd_localfile = """  <!-- SSLE Project 2: MTD controller events (read-only bind mount from the host) -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/ssle/mtd/mtd_events.log</location>
+  </localfile>"""
+content = re.sub(r"\s*<!-- SSLE Project 2: MTD controller events \(read-only bind mount from the host\) -->\s*<localfile>[\s\S]*?</localfile>", "", content)
+content = content.replace("</ossec_config>", mtd_localfile + "\n</ossec_config>", 1)
+
 with open(conf_path, "w") as f:
     f.write(content)
 '
@@ -719,6 +750,13 @@ with open(conf_path, "w") as f:
     incus exec "$WAZUH_CONTAINER" -- systemctl restart wazuh-manager
     log_success "Wazuh SIEM Manager deployed and active."
 
+    log_info "Verifying the custom decoders and rules with wazuh-logtest (monitoring/wazuh/rule_samples.txt)..."
+    if ./monitoring/wazuh/verify_rules.sh "$WAZUH_CONTAINER"; then
+        log_success "Every Wazuh rule sample (Project 1, registry, BFT and MTD) fires its expected rule."
+    else
+        log_error "Some Wazuh rule samples did not fire their expected rule (see above); the deployment continues."
+    fi
+
     # --------------------------------------------------------------------------
     # Step 8: Deploy Wazuh Agents & Kernel Firewall (iptables) across All Core Microservices
     # --------------------------------------------------------------------------
@@ -747,6 +785,11 @@ with open(conf_path, "w") as f:
         short_name="${short_name%-r[0-9]*}" # storage replicas log to storage_access.log
         short_name="${short_name%-p[0-9]*}" # ingestion pool members log to ingestion_access.log
         svc_port="${SERVICE_PORTS[$svc]}"
+        # Every core service except the registry writes BFT events (replicas, ingestion, analytics)
+        bft_events="yes"
+        if [ "$svc" = "ssle-registry" ]; then
+            bft_events="no"
+        fi
         log_info "Hardening container '${svc}' (iptables firewall + wazuh-agent + ${short_name}_access.log)..."
 
         incus exec "$svc" -- bash -c "
@@ -763,7 +806,7 @@ with open(conf_path, "w") as f:
             iptables -C INPUT -p tcp --dport ${svc_port} -j ACCEPT 2>/dev/null || iptables -A INPUT -p tcp --dport ${svc_port} -j ACCEPT
         "
 
-        log_info "Configuring Apache access log ingestion for ${svc} in ossec.conf..."
+        log_info "Configuring access log (and BFT event log) ingestion for ${svc} in ossec.conf..."
         incus exec "$svc" -- python3 -c "
 conf_path = '/var/ossec/etc/ossec.conf'
 with open(conf_path, 'r') as f:
@@ -780,13 +823,30 @@ localfile_block = '''
 if '/var/log/ssle/${short_name}_access.log' not in content:
     if '</ossec_config>' in content:
         content = content.replace('</ossec_config>', localfile_block + '\n</ossec_config>')
-        with open(conf_path, 'w') as f:
-            f.write(content)
+
+# Project 2: BFT events of the replicas and of the BFT clients (ingestion pool, analytics)
+bft_block = '''
+  <!-- SSLE Project 2: BFT storage events -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/ssle/bft_events.log</location>
+  </localfile>
+'''
+if '${bft_events}' == 'yes' and '/var/log/ssle/bft_events.log' not in content:
+    if '</ossec_config>' in content:
+        content = content.replace('</ossec_config>', bft_block + '\n</ossec_config>')
+
+with open(conf_path, 'w') as f:
+    f.write(content)
 "
 
         incus exec "$svc" -- systemctl daemon-reload
         incus exec "$svc" -- systemctl enable --now wazuh-agent
-        log_success "Wazuh Agent & iptables firewall active on '${svc}' forwarding /var/log/ssle/${short_name}_access.log."
+        if [ "$bft_events" = "yes" ]; then
+            log_success "Wazuh Agent & iptables firewall active on '${svc}' forwarding /var/log/ssle/${short_name}_access.log and bft_events.log."
+        else
+            log_success "Wazuh Agent & iptables firewall active on '${svc}' forwarding /var/log/ssle/${short_name}_access.log."
+        fi
     done
 else
     log_warn "Skipping Wazuh SIEM deployment (--skip-wazuh set)."
@@ -857,7 +917,8 @@ echo -e "  - Service Registry:         ${CYAN}http://${REG_IP}:5050/services${NC
 echo -e "  - Incident Localization:    ${CYAN}http://${REG_IP}:5050/services/locate/ingestion${NC}"
 echo -e "  - Active Ingestion Gateway: ${CYAN}curl -H \"Authorization: Bearer \$(cat ${MTD_STATE_DIR}/trigger_token)\" ${MTD_CONTROLLER_URL}/status${NC}"
 echo -e "  - Manual MTD Rotation:      ${CYAN}curl -X POST -H \"Authorization: Bearer \$(cat ${MTD_STATE_DIR}/trigger_token)\" ${MTD_CONTROLLER_URL}/rotate${NC}"
-echo -e "  - MTD Rotation Events:      ${DIM}tail -f ${MTD_STATE_DIR}/mtd_events.log${NC}"
+echo -e "  - MTD Rotation Events:      ${DIM}tail -f ${MTD_EVENT_DIR}/mtd_events.log${NC}"
+echo -e "  - BFT Events (replica r1):  ${DIM}incus exec ssle-storage-r1 -- tail -f /var/log/ssle/bft_events.log${NC}"
 echo -e "  - Ingestion Access Log:     ${DIM}incus exec ssle-ingestion-p1 -- tail -f /var/log/ssle/ingestion_access.log${NC}"
 echo -e "  - Wazuh Alerts Log:         ${DIM}incus exec wazuh-container -- tail -f /var/ossec/logs/alerts/alerts.log${NC}"
 echo -e "\n${YELLOW}To tear down all containers and shared data when done, execute:${NC}"

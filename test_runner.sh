@@ -9,7 +9,9 @@
 #    - Tests MUST NOT interfere with or disrupt any running development instances.
 #    - The test runner provisions its own isolated infrastructure, using separate
 #      ports (15050, 15001, 15003, 15000, 15021-15024 for the BFT storage replicas,
-#      18000-18001 vs dev 5050, 5001, 5003, 5011-5014, etc.),
+#      17070 and 25000-25999 for the MTD controller and its moving gateway, 15055, 17071 and
+#      26000-26999 for the hardened MTD gateway of step 8.7, 18000-18001 vs dev 5050, 5001,
+#      5003, 5011-5014, etc.),
 #      separate temporary database files, and dedicated temporary directories,
 #      ensuring zero disruption to active development or Incus environments.
 #
@@ -94,6 +96,11 @@ TEST_ANALYTICS_PORT="15003"
 TEST_TEMP_PORT="15000"
 TEST_HEALTH_EXP_PORT="18000"
 TEST_DIAG_EXP_PORT="18001"
+# Step 8.7: a second, fully hardened MTD gateway (HMAC on) with its own registry and controller
+TEST_HARD_REGISTRY_PORT="15055"
+TEST_HARD_MTD_PORT="17071"
+TEST_HARD_MTD_PORT_MIN="26000"
+TEST_HARD_MTD_PORT_MAX="26999"
 
 TEST_REGISTRY_URL="http://127.0.0.1:${TEST_REGISTRY_PORT}"
 TEST_MTD_URL="http://127.0.0.1:${TEST_MTD_PORT}"
@@ -140,6 +147,14 @@ cleanup() {
         done
     fi
 
+    if [ -n "${HARD_MTD_PID:-}" ] && kill -0 "$HARD_MTD_PID" 2>/dev/null; then
+        kill "$HARD_MTD_PID" 2>/dev/null || true
+        for _ in {1..20}; do
+            kill -0 "$HARD_MTD_PID" 2>/dev/null || break
+            sleep 0.5
+        done
+    fi
+
     # Terminate the other tracked background test processes
     for pid in "${TEST_PIDS[@]}"; do
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -149,7 +164,8 @@ cleanup() {
 
     # 2. Safety purge on isolated test ports only (never touches dev ports 5050, 5001-5003)
     for p in "$TEST_REGISTRY_PORT" "$TEST_MTD_PORT" "${TEST_REPLICA_PORTS[@]}" \
-             "$TEST_ANALYTICS_PORT" "$TEST_TEMP_PORT" "$TEST_HEALTH_EXP_PORT" "$TEST_DIAG_EXP_PORT"; do
+             "$TEST_ANALYTICS_PORT" "$TEST_TEMP_PORT" "$TEST_HEALTH_EXP_PORT" "$TEST_DIAG_EXP_PORT" \
+             "$TEST_HARD_REGISTRY_PORT" "$TEST_HARD_MTD_PORT"; do
         if command -v fuser &>/dev/null; then
             fuser -k -s "${p}/tcp" 2>/dev/null || true
         fi
@@ -167,7 +183,8 @@ trap cleanup EXIT INT TERM
 
 # Pre-flight purge of residual test ports (idempotency guarantee)
 for p in "$TEST_REGISTRY_PORT" "$TEST_MTD_PORT" "${TEST_REPLICA_PORTS[@]}" \
-         "$TEST_ANALYTICS_PORT" "$TEST_TEMP_PORT" "$TEST_HEALTH_EXP_PORT" "$TEST_DIAG_EXP_PORT"; do
+         "$TEST_ANALYTICS_PORT" "$TEST_TEMP_PORT" "$TEST_HEALTH_EXP_PORT" "$TEST_DIAG_EXP_PORT" \
+         "$TEST_HARD_REGISTRY_PORT" "$TEST_HARD_MTD_PORT"; do
     if command -v fuser &>/dev/null; then
         fuser -k -s "${p}/tcp" 2>/dev/null || true
     fi
@@ -229,6 +246,19 @@ for tool in go curl jq python3; do
         TOOLING_VALID=false
     fi
 done
+
+# Step 9.5 parses the Prometheus configuration with PyYAML; promtool is optional
+if python3 -c "import yaml" 2>/dev/null; then
+    log_success "Required Python module 'yaml' (PyYAML) is available."
+else
+    log_error "Required Python module 'yaml' (PyYAML, package python3-yaml) is MISSING!"
+    TOOLING_VALID=false
+fi
+if command -v promtool &>/dev/null; then
+    log_success "Optional tool 'promtool' is available ($(command -v promtool)): Step 9.5 runs the Prometheus alert unit tests."
+else
+    log_warning "Optional tool 'promtool' not found: Step 9.5 skips promtool check/test (install the prometheus package to enable them)."
+fi
 
 if [ "$TOOLING_VALID" = false ]; then
     OVERALL_SUCCESS=false
@@ -383,6 +413,7 @@ start_test_replica() {
     BFT_SYNC_INTERVAL_MS="500" \
     LOGICAL_ENV="local:storage-${rid}" \
     ACCESS_LOG_PATH="${TEST_TMP_DIR}/storage_access.log" \
+    BFT_EVENT_LOG="${TEST_TMP_DIR}/bft_events.log" \
     ENABLE_RATE_LIMIT="true" \
     RATE_LIMIT_RPS="30.0" \
     "${TEST_BIN_DIR}/storage" >> "${TEST_TMP_DIR}/storage_${rid}.log" 2>&1 &
@@ -422,6 +453,7 @@ BFT_CONFIG=${TEST_BFT_KEY_DIR}/bft_config.json
 BFT_CLIENT_ID=ingestion
 BFT_PRIVATE_KEY=${TEST_BFT_KEY_DIR}/ingestion.key
 ACCESS_LOG_PATH=${TEST_TMP_DIR}/ingestion_access.log
+BFT_EVENT_LOG=${TEST_TMP_DIR}/bft_events.log
 ENABLE_RATE_LIMIT=true
 RATE_LIMIT_RPS=5.0
 ENABLE_INPUT_VALIDATION=true
@@ -459,6 +491,7 @@ SERVICE_URL="${TEST_ANALYTICS_URL}" \
 REGISTRY_URL="${TEST_REGISTRY_URL}" \
 BFT_CONFIG="${TEST_BFT_KEY_DIR}/bft_config.json" \
 ACCESS_LOG_PATH="${TEST_TMP_DIR}/analytics_access.log" \
+BFT_EVENT_LOG="${TEST_TMP_DIR}/bft_events.log" \
 ENABLE_RATE_LIMIT="true" \
 RATE_LIMIT_RPS="30.0" \
 "${TEST_BIN_DIR}/analytics" > "${TEST_TMP_DIR}/analytics.log" 2>&1 &
@@ -1245,6 +1278,91 @@ else
     FAILED_STEPS+=("BFT: Final Convergence & Replica Localization")
 fi
 
+# 7.8 Project 1 defenses on the replicas, and the BFT event file read by the Wazuh agents
+log_info "7.8 Verifying the Project 1 defenses on a replica and the BFT event file for Wazuh..."
+REPLICA_DEF_PASS=true
+R_URL="${TEST_REPLICA_URLS[0]}"
+SHOCK_UA="() { :; }; /bin/bash -c 'cat /etc/passwd'"
+SHOCK_CLIENT=$(curl -s -o /dev/null -w "%{http_code}" -A "$SHOCK_UA" "${R_URL}/health")
+SHOCK_PEER=$(curl -s -o /dev/null -w "%{http_code}" -A "$SHOCK_UA" -X POST -H "Content-Type: application/json" -d '{}' "${R_URL}/bft/message")
+if [ "$SHOCK_CLIENT" = "403" ] && [ "$SHOCK_PEER" = "403" ]; then
+    log_success "Shellshock filter active on the replica: client and consensus endpoints return HTTP 403."
+else
+    log_error "Shellshock filter on the replica failed (client HTTP ${SHOCK_CLIENT}, consensus HTTP ${SHOCK_PEER}, expected 403)!"
+    REPLICA_DEF_PASS=false
+fi
+BIG_CODE=$(head -c 1100000 /dev/zero | tr '\0' 'a' | curl -s -o "${TEST_TMP_DIR}/big_resp.json" -w "%{http_code}" \
+    -X POST -H "Content-Type: application/json" --data-binary @- "${R_URL}/bft/request")
+if [ "$BIG_CODE" = "400" ] && grep -q "exceeds maximum allowed size" "${TEST_TMP_DIR}/big_resp.json"; then
+    log_success "Payload clamping active on the replica: a 1.1 MB client request is dropped (HTTP 400)."
+else
+    log_error "Payload clamping on the replica failed (HTTP ${BIG_CODE}): $(head -c 200 "${TEST_TMP_DIR}/big_resp.json")"
+    REPLICA_DEF_PASS=false
+fi
+# 150 client requests and 150 consensus messages back to back from one IP: the client endpoints
+# are rate limited (30 req/s, burst 90), the signed replica-to-replica endpoints are not
+FLOOD_RESULT=$(python3 - "$R_URL" << 'PYEOF'
+import collections, sys, urllib.error, urllib.request
+base = sys.argv[1]
+def hit(path, data=None):
+    req = urllib.request.Request(base + path, data=data, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+client = collections.Counter(hit("/health") for _ in range(150))
+peer = collections.Counter(hit("/bft/message", b"{}") for _ in range(150))
+print(client.get(429, 0), peer.get(429, 0), peer.get(400, 0))
+PYEOF
+)
+read -r CLIENT_429 PEER_429 PEER_400 <<< "$FLOOD_RESULT"
+if [ "${CLIENT_429:-0}" -gt 0 ] && [ "${PEER_429:-1}" -eq 0 ] && [ "${PEER_400:-0}" -eq 150 ]; then
+    log_success "Rate limiting active on the replica: ${CLIENT_429}/150 client requests throttled (HTTP 429), 0/150 consensus messages throttled."
+else
+    log_error "Replica rate limiting unexpected: client 429=${CLIENT_429:-?}, consensus 429=${PEER_429:-?}, consensus 400=${PEER_400:-?}/150!"
+    REPLICA_DEF_PASS=false
+fi
+sleep 3 # let the token bucket of 127.0.0.1 refill before the next steps
+
+STORAGE_LOG="${TEST_TMP_DIR}/storage_access.log"
+if grep -q '"POST /bft/message HTTP/1.1" 403' "$STORAGE_LOG" && grep -q '"GET /health HTTP/1.1" 403 .*() { :; };' "$STORAGE_LOG"; then
+    log_success "Replica access log records the forged consensus messages (403, Wazuh rule 100210) and the Shellshock probe (Wazuh rule 100100)."
+else
+    log_error "Replica access log is missing the 403 consensus or Shellshock entries!"
+    REPLICA_DEF_PASS=false
+fi
+
+BFT_EVENTS="${TEST_TMP_DIR}/bft_events.log"
+EVENT_CHECKS=(
+    "forged consensus message (7.2, rule 100201):type=forged_message replica=r[0-9] fqsn=[^ ]+ msg_type=[A-Z-]+ claimed_sender="
+    "divergent reply naming ${TAMPER_ID} (7.5, rule 100204):type=divergent_reply client=(ingestion|analytics) .*divergent_replicas=\[[^]]*${TAMPER_ID}"
+    "state repair of ${TAMPER_ID} (7.5, rule 100206):type=state_repair replica=${TAMPER_ID} "
+    "view change suspecting ${PRIMARY_ID} (7.4, rule 100207):type=view_change replica=r[0-9] .*suspected_primary=${PRIMARY_ID} "
+    "failed write without a quorum (7.6, rule 100209):type=write_failed client=ingestion "
+    "failed read without a quorum (7.6, rule 100209):type=read_failed client=analytics "
+)
+for check in "${EVENT_CHECKS[@]}"; do
+    if grep -Eq "^\[BFT_EVENT\] ts=[0-9T:-]+Z ${check#*:}" "$BFT_EVENTS" 2>/dev/null; then
+        log_success "BFT event file records the ${check%%:*}."
+    else
+        log_error "BFT event file has no ${check%%:*}!"
+        REPLICA_DEF_PASS=false
+    fi
+done
+if [ -s "$BFT_EVENTS" ] && ! grep -qv '^\[BFT_EVENT\] ts=' "$BFT_EVENTS"; then
+    log_success "All $(wc -l < "$BFT_EVENTS") lines of ${BFT_EVENTS} start with the [BFT_EVENT] tag and a UTC timestamp."
+else
+    log_error "${BFT_EVENTS} is empty or has lines without the [BFT_EVENT] ts= prefix!"
+    REPLICA_DEF_PASS=false
+fi
+if [ "$REPLICA_DEF_PASS" != true ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("BFT: Project 1 Defenses on Replicas & SIEM Event File")
+fi
+
 # ------------------------------------------------------------------------------
 # Step 8: Moving Target Defense on the Ingestion Gateway (Live Cluster)
 # ------------------------------------------------------------------------------
@@ -1512,12 +1630,12 @@ log_info "8.6 Verifying the rotation audit log (old endpoint, new endpoint, trig
 EVENTS="${TEST_TMP_DIR}/mtd_events.log"
 AUDIT_PASS=true
 for trig in initial manual prometheus wazuh; do
-    if ! grep -E "^[0-9T:-]+Z MTD_ROTATION seq=[0-9]+ trigger=${trig} .*old=[^ ]+ .*new=http://127\.0\.0\.1:[0-9]+ " "$EVENTS" > /dev/null; then
+    if ! grep -E "^MTD_ROTATION ts=[0-9T:-]+Z seq=[0-9]+ trigger=${trig} .*old=[^ ]+ .*new=http://127\.0\.0\.1:[0-9]+ " "$EVENTS" > /dev/null; then
         log_error "No MTD_ROTATION line with trigger=${trig} in ${EVENTS}!"
         AUDIT_PASS=false
     fi
 done
-if grep -q 'MTD_TRIGGER source=prometheus .*action=suppressed' "$EVENTS" && grep -q 'MTD_TRIGGER source=wazuh .*action=ignored' "$EVENTS"; then
+if grep -q '^MTD_TRIGGER ts=[0-9T:-]*Z source=prometheus .*action=suppressed' "$EVENTS" && grep -q '^MTD_TRIGGER ts=[0-9T:-]*Z source=wazuh .*action=ignored' "$EVENTS"; then
     :
 else
     log_error "Suppressed or ignored triggers are missing from the audit log!"
@@ -1529,6 +1647,174 @@ if [ "$AUDIT_PASS" = true ]; then
 else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("MTD: Rotation Audit Log")
+fi
+
+# 8.7 Project 1 defenses on a rotated instance. The main test gateway runs without HMAC (Step 6
+#     sends unsigned requests), so a second controller with its own registry runs the deployment
+#     settings (rate limit, HMAC, Shellshock filter, blocklist, bounds) and rotates twice.
+log_info "8.7 Verifying that a rotated gateway keeps every Project 1 defense (second controller, deployment settings with HMAC on)..."
+HARD_PASS=true
+HARD_DIR="${TEST_TMP_DIR}/mtd_hardened"
+HARD_REGISTRY_URL="http://127.0.0.1:${TEST_HARD_REGISTRY_PORT}"
+HARD_MTD_URL="http://127.0.0.1:${TEST_HARD_MTD_PORT}"
+HARD_ACCESS_LOG="${TEST_TMP_DIR}/hardened_ingestion_access.log"
+mkdir -p "$HARD_DIR"
+
+PORT="${TEST_HARD_REGISTRY_PORT}" \
+MTD_PUBLIC_KEY="${TEST_MTD_DIR}/mtd_controller.pub" \
+DISCOVERY_HMAC_KEY="${HMAC_SECRET}" \
+ACCESS_LOG_PATH="${HARD_DIR}/registry_access.log" \
+"${TEST_BIN_DIR}/registry" > "${HARD_DIR}/registry.log" 2>&1 &
+HARD_REG_PID=$!
+TEST_PIDS+=($HARD_REG_PID)
+
+cat > "${HARD_DIR}/ingestion.env" << ENVEOF
+REGISTRY_URL=${HARD_REGISTRY_URL}
+BFT_CONFIG=${TEST_BFT_KEY_DIR}/bft_config.json
+BFT_CLIENT_ID=ingestion
+BFT_PRIVATE_KEY=${TEST_BFT_KEY_DIR}/ingestion.key
+BFT_EVENT_LOG=${TEST_TMP_DIR}/bft_events.log
+ACCESS_LOG_PATH=${HARD_ACCESS_LOG}
+ENABLE_RATE_LIMIT=true
+RATE_LIMIT_RPS=5.0
+ENABLE_INPUT_VALIDATION=true
+MIN_TEMP=-50.0
+MAX_TEMP=100.0
+BLOCKED_DEVICES=${TEST_BLOCKED_DEVICE}
+ENABLE_SHELLSHOCK_DEFENSE=true
+ENABLE_HMAC_VERIFICATION=true
+HMAC_SECRET_KEY=${HMAC_SECRET}
+MAX_TIMESTAMP_DRIFT_SECS=10
+MTD_DRAIN_SECS=1
+ENVEOF
+sleep 0.5
+PORT="${TEST_HARD_MTD_PORT}" \
+MTD_LISTEN_ADDR="127.0.0.1" \
+MTD_BACKEND="local" \
+MTD_INGESTION_BINARY="${TEST_BIN_DIR}/ingestion" \
+MTD_INGESTION_ENV_FILE="${HARD_DIR}/ingestion.env" \
+MTD_LOG_DIR="${HARD_DIR}" \
+REGISTRY_URL="${HARD_REGISTRY_URL}" \
+MTD_PRIVATE_KEY="${TEST_MTD_DIR}/mtd_controller.key" \
+MTD_TRIGGER_TOKEN="${TEST_MTD_TOKEN}" \
+MTD_PORT_MIN="${TEST_HARD_MTD_PORT_MIN}" \
+MTD_PORT_MAX="${TEST_HARD_MTD_PORT_MAX}" \
+MTD_INTERVAL_SECS="0" \
+MTD_OVERLAP_SECS="1" \
+MTD_DRAIN_SECS="1" \
+MTD_REACTIVE_COOLDOWN_SECS="1" \
+MTD_EVENT_LOG="${HARD_DIR}/mtd_events.log" \
+"${TEST_BIN_DIR}/mtd_controller" > "${HARD_DIR}/mtd_controller.log" 2>&1 &
+HARD_MTD_PID=$!
+
+# hard_active <field>: a field of the hardened controller's active endpoint
+hard_active() {
+    curl -s -m 2 -H "Authorization: Bearer ${TEST_MTD_TOKEN}" "${HARD_MTD_URL}/status" | jq -r ".active.$1 // empty" 2>/dev/null
+}
+# hard_ingest <body> <valid|tampered|unsigned> [user agent]: HTTP code of a POST /ingest on the
+# rotated gateway, signed with the sensors' HMAC key like cmd/temperature
+hard_ingest() {
+    local body="$1" mode="$2" ua="${3:-ssle-test-sensor}" ts sig signed_body
+    ts=$(date +%s)
+    signed_body="$body"
+    if [ "$mode" = "tampered" ]; then
+        signed_body='{"device_id":"hardened-sensor","temperature":21.0}'
+    fi
+    sig=$(python3 -c 'import hashlib, hmac, sys; print(hmac.new(sys.argv[1].encode(), (sys.argv[2] + "." + sys.argv[3]).encode(), hashlib.sha256).hexdigest())' \
+        "$HMAC_SECRET" "$ts" "$signed_body")
+    if [ "$mode" = "unsigned" ]; then
+        curl -s -o /dev/null -m 10 -w "%{http_code}" -A "$ua" -X POST "${HARD_URL}/ingest" -H "Content-Type: application/json" -d "$body"
+    else
+        curl -s -o /dev/null -m 10 -w "%{http_code}" -A "$ua" -X POST "${HARD_URL}/ingest" -H "Content-Type: application/json" \
+            -H "X-Signature-Timestamp: ${ts}" -H "X-Signature: ${sig}" -d "$body"
+    fi
+}
+
+FIRST_HARD_URL=""
+for _ in {1..40}; do
+    FIRST_HARD_URL=$(hard_active url)
+    [ -n "$FIRST_HARD_URL" ] && break
+    sleep 0.5
+done
+HARD_URL=""
+if [ -z "$FIRST_HARD_URL" ]; then
+    log_error "The hardened MTD controller did not bring up a gateway (see ${HARD_DIR}/mtd_controller.log)!"
+    HARD_PASS=false
+else
+    for i in 1 2; do
+        curl -s -o /dev/null -m 15 -X POST -H "Authorization: Bearer ${TEST_MTD_TOKEN}" -H "Content-Type: application/json" \
+            -d "{\"reason\":\"step 8.7 rotation ${i}\"}" "${HARD_MTD_URL}/rotate"
+        sleep 0.5
+    done
+    HARD_URL=$(hard_active url)
+    sleep 3 # overlap (1s) + drain (1s): the first endpoint is closed
+    if [ -n "$HARD_URL" ] && [ "$HARD_URL" != "$FIRST_HARD_URL" ] && [ "$(http_code "$FIRST_HARD_URL")" = "000" ]; then
+        log_success "Hardened gateway rotated twice: ${FIRST_HARD_URL} (closed) -> ${HARD_URL}"
+    else
+        log_error "Hardened gateway did not rotate (first ${FIRST_HARD_URL}, now ${HARD_URL:-none}, first endpoint HTTP $(http_code "$FIRST_HARD_URL"))!"
+        HARD_PASS=false
+    fi
+fi
+
+if [ -n "$HARD_URL" ]; then
+    HEALTH_DEF=$(curl -s -m 2 "${HARD_URL}/health" | jq -c '{rate_limit_enabled, input_validation_enabled, shellshock_defense, hmac_verification}' 2>/dev/null)
+    if [ "$HEALTH_DEF" = '{"rate_limit_enabled":true,"input_validation_enabled":true,"shellshock_defense":true,"hmac_verification":true}' ]; then
+        log_success "Rotated instance reports every defense enabled: ${HEALTH_DEF}"
+    else
+        log_error "Rotated instance does not report every defense enabled: ${HEALTH_DEF:-no answer}"
+        HARD_PASS=false
+    fi
+    GOOD='{"device_id":"hardened-sensor","temperature":21.5}'
+    DEFENSE_CHECKS=(
+        "Signed reading stored through the BFT storage:200:$(hard_ingest "$GOOD" valid)"
+        "Payload altered after signing (MitM, Guide 5 Threat 3):401:$(hard_ingest '{"device_id":"hardened-sensor","temperature":99.9}' tampered)"
+        "Unsigned reading:401:$(hard_ingest "$GOOD" unsigned)"
+        "Shellshock User-Agent (CVE-2014-6271):403:$(hard_ingest "$GOOD" valid "() { :; }; /bin/bash -c 'id'")"
+        "Signed reading from a blocklisted device:403:$(hard_ingest "{\"device_id\":\"${TEST_BLOCKED_DEVICE}\",\"temperature\":21.5}" valid)"
+        "Signed out-of-bounds reading (data poisoning):422:$(hard_ingest '{"device_id":"hardened-sensor","temperature":999.9}' valid)"
+    )
+    for check in "${DEFENSE_CHECKS[@]}"; do
+        desc="${check%%:*}"
+        rest="${check#*:}"
+        want="${rest%%:*}"
+        got="${rest#*:}"
+        if [ "$got" = "$want" ]; then
+            log_success "Rotated gateway: ${desc} -> HTTP ${got}."
+        else
+            log_error "Rotated gateway: ${desc} -> HTTP ${got}, expected ${want}!"
+            HARD_PASS=false
+        fi
+    done
+    HARD_LIMITED=0
+    for _ in {1..25}; do
+        [ "$(hard_ingest "$GOOD" unsigned)" = "429" ] && HARD_LIMITED=$((HARD_LIMITED + 1))
+    done
+    if [ "$HARD_LIMITED" -gt 0 ]; then
+        log_success "Rotated gateway: flood throttled by the rate limiter (${HARD_LIMITED}/25 requests HTTP 429)."
+    else
+        log_error "Rotated gateway: no HTTP 429 during a 25-request flood!"
+        HARD_PASS=false
+    fi
+    for entry in '"POST /ingest HTTP/1.1" 200' '"POST /ingest HTTP/1.1" 401' '"POST /ingest HTTP/1.1" 403 [0-9]+ "-" "\(\) \{ :; \};' \
+                 '"POST /ingest HTTP/1.1" 422' '"POST /ingest HTTP/1.1" 429'; do
+        if ! grep -Eq "$entry" "$HARD_ACCESS_LOG" 2>/dev/null; then
+            log_error "Rotated instance access log is missing an entry matching: ${entry}"
+            HARD_PASS=false
+        fi
+    done
+    [ "$HARD_PASS" = true ] && log_success "Rotated instance wrote the 200, 401, 403 (Shellshock), 422 and 429 entries that Wazuh rules 100100-100107 read."
+fi
+log_info "firewall-drop itself needs the Wazuh agents and iptables of the Incus deployment; it is bound to 'location all', so every pool member blocks the source (checked statically in Step 9)."
+
+kill "$HARD_MTD_PID" 2>/dev/null || true
+for _ in {1..20}; do
+    kill -0 "$HARD_MTD_PID" 2>/dev/null || break
+    sleep 0.5
+done
+kill "$HARD_REG_PID" 2>/dev/null || true
+if [ "$HARD_PASS" != true ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Project 1 Defenses on Rotated Instances")
 fi
 
 refresh_test_ingestion_url
@@ -1588,6 +1874,14 @@ if python3 scripts/fcaps_event_correlator.py \
     --diag-exp "${TEST_DIAG_EXP_URL}" \
     --access-log "${TEST_TMP_DIR}/ingestion_access.log" \
     --service "ingestion" \
+    --bft-replicas "$(IFS=,; echo "${TEST_REPLICA_URLS[*]}")" \
+    --bft-event-log "${TEST_TMP_DIR}/bft_events.log" \
+    --storage-access-log "${TEST_TMP_DIR}/storage_access.log" \
+    --mtd-controller "${TEST_MTD_URL}" \
+    --mtd-token "${TEST_MTD_TOKEN}" \
+    --mtd-event-log "${TEST_TMP_DIR}/mtd_events.log" \
+    --registry-access-log "${TEST_TMP_DIR}/registry_access.log" \
+    --window-secs 3600 \
     --json > "$FCAPS_OUT" 2>&1; then
 
     if grep -q '"detecting"' "$FCAPS_OUT" && \
@@ -1607,6 +1901,58 @@ else
     cat "$FCAPS_OUT"
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("FCAPS Event Correlation Engine")
+fi
+
+# 9.4 Project 2 correlation: the incidents of Steps 7 and 8, localized and classified
+log_info "9.4 Verifying the BFT and MTD incidents correlated from Steps 7 and 8..."
+FCAPS_JSON="${TEST_TMP_DIR}/fcaps_report_only.json"
+sed -n '/^--- JSON INCIDENT REPORT ---$/,$p' "$FCAPS_OUT" | tail -n +2 > "$FCAPS_JSON"
+CORR_PASS=true
+CORR_CHECKS=(
+    "Byzantine replica ${TAMPER_ID} (tamper, 7.5) localized through the registry:.correlated_incidents[] | select(.type == \"BFT_BYZANTINE_REPLICA\" and .suspect == \"${TAMPER_ID}\" and .location.located == true and (.location.fqsn | endswith(\".${TAMPER_ID}.storage-replica\")))"
+    "Forged consensus messages (7.2) with their source IP:.correlated_incidents[] | select(.type == \"BFT_FORGED_CONSENSUS_MESSAGES\" and (.source_ips | index(\"127.0.0.1\")))"
+    "Primary failure ${PRIMARY_ID} (7.4) tolerated by a view change:.correlated_incidents[] | select(.type == \"BFT_PRIMARY_FAILURE\" and (.suspected_primaries | index(\"${PRIMARY_ID}\")))"
+    "Quorum loss (7.6, f+1 replicas down):.correlated_incidents[] | select(.type == \"BFT_QUORUM_LOSS\" and .failed_client_operations > 0)"
+    "Reactive MTD rotations (8.4):.correlated_incidents[] | select(.type == \"MTD_REACTIVE_ROTATION\" and .evidence_count >= 2)"
+    "Alerts about a retired endpoint (8.4):.correlated_incidents[] | select(.type == \"MTD_STALE_TARGET_ATTACK\")"
+    "Rogue registry writes (8.1):.correlated_incidents[] | select(.type == \"ROGUE_REGISTRY_WRITE\")"
+    "Unsigned discovery of the gateway (8.5):.correlated_incidents[] | select(.type == \"REGISTRY_RECONNAISSANCE\")"
+    "Fault threshold verdict over n=4, f=1:.stages.diagnosing_and_isolating.bft_fault_threshold | select(.n == 4 and .f == 1 and .quorum_loss_observed == true)"
+    "Stage 4 actions (automatic view change, recommended reimage of ${TAMPER_ID}):.stages.resolution_and_mitigation | select(any(.[]; .type == \"BFT_VIEW_CHANGE\") and any(.[]; .type == \"REPLICA_REIMAGE\" and (.command | endswith(\"${TAMPER_ID}\"))))"
+    "Stage 5 reports the replicas re-converged:.stages.post_mortem.bft_consistency | select(.consistent == true and .replicas_up == 4)"
+    "Stage 5 reports a healthy active gateway:.stages.post_mortem.mtd_status | select(.controller_reachable == true and .active_healthy == true)"
+)
+for check in "${CORR_CHECKS[@]}"; do
+    if jq -e "${check#*:}" "$FCAPS_JSON" > /dev/null 2>&1; then
+        log_success "FCAPS correlation: ${check%%:*}."
+    else
+        log_error "FCAPS correlation is missing: ${check%%:*}!"
+        CORR_PASS=false
+    fi
+done
+if [ "$CORR_PASS" = true ]; then
+    log_success "Correlated incidents: $(jq -r '[.correlated_incidents[].type] | join(", ")' "$FCAPS_JSON")"
+else
+    jq '.correlated_incidents' "$FCAPS_JSON" 2>/dev/null | head -60
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("FCAPS Correlation of BFT & MTD Incidents")
+fi
+
+# 9.5 Monitoring and SIEM configuration (Prometheus alerts, Alertmanager routing, Wazuh rules)
+log_info "9.5 Validating the Prometheus alerts and the Wazuh decoders and rules (offline; real logs of this run)..."
+if python3 scripts/check_monitoring.py \
+    --log "bft_events=${TEST_TMP_DIR}/bft_events.log" \
+    --log "mtd_events=${TEST_TMP_DIR}/mtd_events.log" \
+    --log "storage_access=${TEST_TMP_DIR}/storage_access.log" \
+    --log "registry_access=${TEST_TMP_DIR}/registry_access.log" \
+    --log "ingestion_access=${TEST_TMP_DIR}/ingestion_access.log" \
+    --log "hardened_ingestion_access=${TEST_TMP_DIR}/hardened_ingestion_access.log" \
+    --expect "100100,100104,100105,100109,100110,100201,100204,100206,100207,100209,100210,100211,100214,100301,100302,100304,100306,100307,100308,100309"; then
+    log_success "Monitoring configuration valid; every expected Wazuh rule fired on the logs of this run."
+else
+    log_error "Monitoring or SIEM configuration check failed (see above)!"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Monitoring & SIEM Configuration (Prometheus, Wazuh)")
 fi
 
 
