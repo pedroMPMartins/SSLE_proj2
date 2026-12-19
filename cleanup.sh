@@ -18,7 +18,7 @@ echo -e "${YELLOW}${BOLD}=======================================================
 
 ALL_CONTAINERS=(
     "ssle-registry"
-    "ssle-storage"
+    "ssle-storage" # legacy single-node storage (Project 1 deployments)
     "ssle-ingestion"
     "ssle-analytics"
     "ssle-temperature"
@@ -27,9 +27,17 @@ ALL_CONTAINERS=(
     "wazuh-container"
 )
 
+# Legacy shared database directory used by Project 1 deployments
 SHARED_HOST_DIR="/var/lib/ssle-data"
 
 if command -v incus &>/dev/null; then
+    # BFT storage replicas: remove every ssle-storage-rN container, whatever n was deployed
+    while read -r replica; do
+        if [ -n "$replica" ]; then
+            ALL_CONTAINERS+=("$replica")
+        fi
+    done < <(incus list --format csv -c n 2>/dev/null | grep -E '^ssle-storage-r[0-9]+$' || true)
+
     for c in "${ALL_CONTAINERS[@]}"; do
         if incus info "$c" &>/dev/null; then
             echo -e " ${BLUE}[INFO]${NC} Deleting container '${c}'..."

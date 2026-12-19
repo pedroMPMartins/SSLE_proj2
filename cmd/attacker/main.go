@@ -22,7 +22,7 @@ import (
 type Config struct {
 	TargetURL     string
 	RegistryURL   string
-	Mode          string // "flood", "ddos", "benchmark", "poison", "deregister", "shellshock", "malicious_ip", "all"
+	Mode          string // "flood", "ddos", "benchmark", "poison", "deregister", "shellshock", "malicious_ip", "bft-forge", "all"
 	Concurrency   int
 	RateLimitMs   int
 	DeviceID      string
@@ -70,7 +70,7 @@ func main() {
 	var cfg Config
 	flag.StringVar(&cfg.TargetURL, "target", getEnv("TARGET_URL", "http://localhost:5001"), "Target ingestion/service base URL")
 	flag.StringVar(&cfg.RegistryURL, "registry", getEnv("REGISTRY_URL", "http://localhost:5050"), "Target registry base URL")
-	flag.StringVar(&cfg.Mode, "mode", getEnv("ATTACK_MODE", "flood"), "Attack mode: flood, ddos, benchmark, poison, deregister, shellshock, malicious_ip, or all")
+	flag.StringVar(&cfg.Mode, "mode", getEnv("ATTACK_MODE", "flood"), "Attack mode: flood, ddos, benchmark, poison, deregister, shellshock, malicious_ip, bft-forge, or all (bft-forge: -target is a comma-separated list of storage replica URLs)")
 	flag.IntVar(&cfg.Concurrency, "concurrency", 5, "Number of concurrent attacking threads (c)")
 	flag.IntVar(&cfg.RateLimitMs, "delay", 10, "Delay between requests per thread in ms (0 for max flood)")
 	flag.StringVar(&cfg.DeviceID, "device-id", getEnv("ATTACKER_DEVICE_ID", "attacker-bot-01"), "Attacker spoofed device ID")
@@ -244,6 +244,8 @@ func runWorker(workerID int, cfg Config, stopCh chan struct{}) {
 			attackMaliciousIP(cfg)
 		case "mitm", "tamper":
 			attackMitMTamper(cfg)
+		case "bft-forge", "bft_forge":
+			attackBFTForge(cfg)
 		case "flood", "dos", "ddos", "benchmark":
 			attackFlood(cfg)
 		default:

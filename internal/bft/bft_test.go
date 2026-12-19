@@ -1,0 +1,580 @@
+package bft
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// ---------------------------------------------------------------------------
+// Configuration and cryptography
+// ---------------------------------------------------------------------------
+
+// TestConfigValidation verifies quorum sizes and rejection of invalid memberships.
+func TestConfigValidation(t *testing.T) {
+	dep, err := GenerateDeployment([]string{"http://a", "http://b", "http://c", "http://d"}, []string{"ingestion"})
+	if err != nil {
+		t.Fatalf("GenerateDeployment failed: %v", err)
+	}
+	cfg := dep.Config
+	if cfg.N != 4 || cfg.F != 1 || cfg.Quorum() != 3 || cfg.ReplyQuorum() != 2 {
+		t.Errorf("Expected n=4 f=1 quorum=3 reply quorum=2, got n=%d f=%d quorum=%d reply=%d", cfg.N, cfg.F, cfg.Quorum(), cfg.ReplyQuorum())
+	}
+	if cfg.Primary(0) != "r1" || cfg.Primary(1) != "r2" || cfg.Primary(5) != "r2" {
+		t.Errorf("Expected primary rotation r1, r2 and view 5 -> r2, got %s, %s, %s", cfg.Primary(0), cfg.Primary(1), cfg.Primary(5))
+	}
+
+	// Round trip through JSON
+	raw, _ := cfg.Marshal()
+	parsed, err := ParseConfig(raw)
+	if err != nil || parsed.N != 4 || parsed.F != 1 {
+		t.Fatalf("Config JSON round trip failed: %v", err)
+	}
+
+	// n = 7 tolerates f = 2
+	dep7, _ := GenerateDeployment([]string{"1", "2", "3", "4", "5", "6", "7"}, nil)
+	if dep7.Config.F != 2 || dep7.Config.Quorum() != 5 {
+		t.Errorf("Expected n=7 to give f=2 and quorum=5, got f=%d quorum=%d", dep7.Config.F, dep7.Config.Quorum())
+	}
+
+	// Invalid memberships
+	bad := []string{
+		`{"n":4,"f":2,"replicas":[]}`,
+		strings.Replace(string(raw), `"f": 1`, `"f": 2`, 1),
+		strings.Replace(string(raw), `"id": "r2"`, `"id": "r1"`, 1),
+		strings.Replace(string(raw), cfg.Replicas[0].PublicKey, "bm90LWEta2V5", 1),
+	}
+	for i, b := range bad {
+		if _, err := ParseConfig([]byte(b)); err == nil {
+			t.Errorf("Invalid config #%d was accepted", i)
+		}
+	}
+
+	// A replica refuses to start with a key that does not match its public key
+	_, wrongKey, _ := ed25519.GenerateKey(rand.Reader)
+	if _, err := NewReplica(Options{ID: "r1", Config: cfg, PrivateKey: wrongKey, DBPath: filepath.Join(t.TempDir(), "x.db")}); err == nil {
+		t.Errorf("Replica started with a mismatched private key")
+	}
+	if _, err := NewClient(cfg, "ingestion", wrongKey); err == nil {
+		t.Errorf("Client created with a mismatched private key")
+	}
+}
+
+// TestMessageSigning verifies signatures over messages, requests and replies.
+func TestMessageSigning(t *testing.T) {
+	dep, _ := GenerateDeployment([]string{"http://a", "http://b", "http://c", "http://d"}, []string{"ingestion"})
+	cfg := dep.Config
+
+	req := &Request{ClientID: "ingestion", ClientSeq: 7, Timestamp: 1700000000000, Op: OpStore, DeviceID: "dev", Temperature: 21.5}
+	before := req.Digest()
+	req.Sign(dep.ClientKeys["ingestion"])
+	if req.Digest() != before {
+		t.Errorf("Request digest must not depend on the signature")
+	}
+	if err := req.Validate(cfg); err != nil {
+		t.Errorf("Valid client request rejected: %v", err)
+	}
+	tampered := *req
+	tampered.Temperature = 99.9
+	if err := tampered.Validate(cfg); err == nil {
+		t.Errorf("Tampered client request accepted")
+	}
+	unknown := *req
+	unknown.ClientID = "intruder"
+	if err := unknown.Validate(cfg); err == nil {
+		t.Errorf("Request from an unknown client accepted")
+	}
+
+	m := &Message{Type: MsgPrepare, View: 0, Seq: 1, Digest: req.Digest(), ReplicaID: "r2"}
+	m.Sign(dep.ReplicaKeys["r2"])
+	pk2, _ := cfg.ReplicaKey("r2")
+	pk3, _ := cfg.ReplicaKey("r3")
+	if !m.VerifySig(pk2) {
+		t.Errorf("Valid message signature rejected")
+	}
+	if m.VerifySig(pk3) {
+		t.Errorf("Message signature verified with another replica's key")
+	}
+	m.Seq = 2
+	if m.VerifySig(pk2) {
+		t.Errorf("Modified message still verified")
+	}
+
+	// The pre-prepare signature covers the header only, so a PREPARE can carry it as evidence
+	pp := &Message{Type: MsgPrePrepare, View: 3, Seq: 9, Digest: req.Digest(), ReplicaID: "r4", Request: req}
+	pp.Sign(dep.ReplicaKeys["r4"])
+	pk4, _ := cfg.ReplicaKey("r4")
+	header := prePrepareHeader(3, 9, req.Digest(), "r4")
+	if !verify(pk4, header.signingBytes(), pp.Sig) {
+		t.Errorf("Pre-prepare signature does not verify against its header")
+	}
+
+	if ChainDigest(GenesisDigest, "a") == ChainDigest(GenesisDigest, "b") {
+		t.Errorf("State chain must depend on the request digest")
+	}
+}
+
+// TestStoreDeterminism verifies the replica database: deduplication, aggregation and log entries.
+func TestStoreDeterminism(t *testing.T) {
+	s, err := OpenStore(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatalf("OpenStore failed: %v", err)
+	}
+	defer s.Close()
+
+	seq, state, err := s.LastExecuted()
+	if err != nil || seq != 0 || state != GenesisDigest {
+		t.Fatalf("Empty store should be at seq 0 with the genesis digest, got %d %s %v", seq, state, err)
+	}
+
+	state = GenesisDigest
+	temps := []float64{20.0, 21.5, 23.25}
+	for i, temp := range temps {
+		req := &Request{ClientID: "c", ClientSeq: uint64(i + 1), Op: OpStore, DeviceID: "d", Temperature: temp}
+		d := req.Digest()
+		state = ChainDigest(state, StateElement(d, ResultStored, temp))
+		if err := s.Apply(appliedEntry{Seq: uint64(i + 1), Request: req, Digest: d, StateDigest: state, Result: ResultStored, StoredTemp: temp}); err != nil {
+			t.Fatalf("Apply failed: %v", err)
+		}
+	}
+	count, avg, err := s.Aggregate(3)
+	if err != nil || count != 3 || avg != 21.58 {
+		t.Errorf("Expected count 3 and average 21.58, got %d %v (%v)", count, avg, err)
+	}
+	count, avg, _ = s.Aggregate(2)
+	if count != 2 || avg != 20.75 {
+		t.Errorf("Expected snapshot at seq 2 to give count 2 and average 20.75, got %d %v", count, avg)
+	}
+	entries, _ := s.Entries(2, 3)
+	if len(entries) != 2 || entries[0].Seq != 2 || entries[1].Request.Temperature != 23.25 {
+		t.Errorf("Entries(2,3) returned unexpected data: %+v", entries)
+	}
+	first := &Request{ClientID: "c", ClientSeq: 1, Op: OpStore, DeviceID: "d", Temperature: 20.0}
+	rec, _ := s.FindExecuted(first.Digest())
+	if rec == nil || rec.Seq != 1 || rec.Result != ResultStored {
+		t.Errorf("FindExecuted did not return the first execution: %+v", rec)
+	}
+	last, lastState, _ := s.LastExecuted()
+	if last != 3 || lastState != state {
+		t.Errorf("LastExecuted mismatch: %d %s", last, lastState)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Normal operation
+// ---------------------------------------------------------------------------
+
+// TestNormalCaseCommitAndSnapshotRead verifies that writes commit on every replica with
+// identical state, and that the snapshot read returns the correct average.
+func TestNormalCaseCommitAndSnapshotRead(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+
+	temps := []float64{20.0, 22.0, 24.0, 26.0}
+	for i, temp := range temps {
+		res := c.mustStore(temp)
+		if res.Reply.Seq != uint64(i+1) || res.Reply.Result != ResultStored || res.Reply.Temperature != temp {
+			t.Errorf("Unexpected reply for write %d: %+v", i+1, res.Reply)
+		}
+		if len(res.Agreeing) < 2 {
+			t.Errorf("Write accepted with fewer than f+1 agreeing replicas: %v", res.Agreeing)
+		}
+	}
+
+	waitFor(t, 3*time.Second, "all replicas to execute 4 requests", func() bool {
+		for i := range c.replicas {
+			if c.lastExecuted(i) != 4 {
+				return false
+			}
+		}
+		return true
+	})
+	digest := c.replicas[0].Status("").StateDigest
+	for i, r := range c.replicas {
+		if st := r.Status(""); st.StateDigest != digest {
+			t.Errorf("Replica %d diverged: %s vs %s", i+1, st.StateDigest, digest)
+		}
+	}
+
+	read, err := c.client.ReadAverage(context.Background())
+	if err != nil {
+		t.Fatalf("ReadAverage failed: %v", err)
+	}
+	if read.Average == nil || *read.Average != 23.0 || read.Count != 4 || read.Upto != 4 {
+		t.Errorf("Expected average 23.0 over 4 readings at seq 4, got %+v", read)
+	}
+	if len(read.Divergent) != 0 {
+		t.Errorf("No replica should diverge in the normal case, got %v", read.Divergent)
+	}
+
+	// A retried request is answered from the reply cache, not executed twice
+	req := &Request{ClientID: "ingestion", ClientSeq: 42, Timestamp: time.Now().UnixMilli(), Op: OpStore, DeviceID: "retry", Temperature: 19.0}
+	req.Sign(c.dep.ClientKeys["ingestion"])
+	first, err := c.client.Submit(context.Background(), req)
+	if err != nil {
+		t.Fatalf("First submission failed: %v", err)
+	}
+	second, err := c.client.Submit(context.Background(), req)
+	if err != nil || second.Reply.Seq != first.Reply.Seq {
+		t.Errorf("Retried request was not deduplicated: first seq %d, second %+v (%v)", first.Reply.Seq, second, err)
+	}
+}
+
+// TestCheckpointAndStateTransfer verifies that a crashed replica rejoins: the others keep
+// committing, checkpoints become stable, and the restarted replica catches up by state transfer.
+func TestCheckpointAndStateTransfer(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+	c.mustStore(20.0)
+
+	c.crash(3) // r4 is not the primary of view 0
+	for i := 0; i < 11; i++ {
+		c.mustStore(21.0 + float64(i))
+	}
+	waitFor(t, 3*time.Second, "a stable checkpoint at seq 10 on r1", func() bool {
+		return c.replicas[0].StableCheckpoint().Seq >= 10
+	})
+	if c.lastExecuted(3) >= 10 {
+		t.Fatalf("Crashed replica should not have executed past seq 10 yet")
+	}
+
+	c.start(3)
+	waitFor(t, 5*time.Second, "restarted r4 to catch up to the stable checkpoint", func() bool {
+		return c.lastExecuted(3) >= 10
+	})
+	stable := c.replicas[0].StableCheckpoint()
+	own, err := c.replicas[3].store.StateAt(stable.Seq)
+	if err != nil || own != stable.StateDigest {
+		t.Errorf("State after transfer does not match the stable checkpoint: %s vs %s (%v)", own, stable.StateDigest, err)
+	}
+	c.replicas[3].mu.Lock()
+	transfers := c.replicas[3].stateTransfersTotal
+	c.replicas[3].mu.Unlock()
+	if transfers == 0 {
+		t.Errorf("Expected r4 to recover through state transfer")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tolerating f = 1 Byzantine replica
+// ---------------------------------------------------------------------------
+
+// TestCommitWithOneFaultyReplica verifies that every Byzantine behavior of a single replica
+// (backup or primary) is tolerated: writes commit and reads return the correct value.
+func TestCommitWithOneFaultyReplica(t *testing.T) {
+	cases := []struct {
+		name    string
+		replica string
+		mode    string
+	}{
+		{"tampering backup", "r3", ByzantineTamper},
+		{"silent backup", "r3", ByzantineSilent},
+		{"forging backup", "r3", ByzantineForge},
+		{"silent primary", "r1", ByzantineSilent},
+		{"equivocating primary", "r1", ByzantineEquivocate},
+		{"tampering primary", "r1", ByzantineTamper},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCluster(t, 4, map[string]string{tc.replica: tc.mode})
+			temps := []float64{20.0, 22.0, 24.0}
+			for _, temp := range temps {
+				res := c.mustStore(temp)
+				if res.Reply.Temperature != temp {
+					t.Errorf("Accepted a tampered value: stored %.2f, reply %.2f", temp, res.Reply.Temperature)
+				}
+				if contains(res.Agreeing, tc.replica) && tc.mode == ByzantineTamper {
+					t.Errorf("Tampering replica %s counted among agreeing replicas", tc.replica)
+				}
+			}
+
+			read, err := c.client.ReadAverage(context.Background())
+			if err != nil {
+				t.Fatalf("ReadAverage failed: %v", err)
+			}
+			if read.Average == nil || *read.Average != 22.0 || read.Count != 3 {
+				t.Errorf("Expected correct average 22.0 over 3 readings, got %+v", read)
+			}
+			if tc.mode == ByzantineTamper {
+				waitFor(t, 2*time.Second, "tampering replica to have executed", func() bool {
+					idx := int(tc.replica[1] - '1')
+					return c.lastExecuted(idx) >= 3
+				})
+				read, err = c.client.ReadAverage(context.Background())
+				if err != nil || contains(read.Agreeing, tc.replica) {
+					t.Errorf("Tampering replica %s must not be part of the accepted read: %+v (%v)", tc.replica, read, err)
+				}
+			}
+
+			switch tc.mode {
+			case ByzantineSilent, ByzantineEquivocate:
+				if tc.replica == "r1" {
+					for i := 1; i < 4; i++ {
+						if st := c.replicas[i].Status(""); st.View == 0 {
+							t.Errorf("Replica r%d is still in view 0 after the primary failed", i+1)
+						}
+					}
+				}
+			}
+			if tc.mode == ByzantineEquivocate {
+				var detected uint64
+				for i := 1; i < 4; i++ {
+					c.replicas[i].mu.Lock()
+					detected += c.replicas[i].equivocationsTotal
+					c.replicas[i].mu.Unlock()
+				}
+				if detected == 0 {
+					t.Errorf("No backup detected the equivocating primary")
+				}
+			}
+			if tc.mode == ByzantineForge {
+				waitFor(t, 3*time.Second, "forged messages to be rejected by every correct replica", func() bool {
+					for _, i := range []int{0, 1, 3} {
+						r := c.replicas[i]
+						r.mu.Lock()
+						n := r.rejected["bad_signature"] + r.rejected["unknown_sender"]
+						r.mu.Unlock()
+						if n == 0 {
+							return false
+						}
+					}
+					return true
+				})
+			}
+		})
+	}
+}
+
+// TestNoCommitWithFPlusOneFaultyReplicas verifies the limit of the guarantee: with f + 1 = 2
+// silent replicas, no quorum of 2f + 1 can form, so nothing commits and the client gets no result.
+func TestNoCommitWithFPlusOneFaultyReplicas(t *testing.T) {
+	c := newTestCluster(t, 4, map[string]string{"r3": ByzantineSilent, "r4": ByzantineSilent})
+	c.client.Timeout = 2 * time.Second
+
+	_, err := c.store(25.0)
+	if !errors.Is(err, ErrNoQuorum) {
+		t.Fatalf("Expected ErrNoQuorum with 2 silent replicas, got %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if got := c.lastExecuted(i); got != 0 {
+			t.Errorf("Correct replica r%d executed seq %d without a 2f+1 quorum", i+1, got)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------
+
+func postJSON(t *testing.T, url string, v any) int {
+	t.Helper()
+	body, _ := json.Marshal(v)
+	resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST %s failed: %v", url, err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// TestForgedSignaturesRejected verifies that messages and requests with invalid signatures
+// are refused with HTTP 403, counted in the metrics, and never affect the state.
+func TestForgedSignaturesRejected(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+	target := c.servers[1].URL
+	_, attackerKey, _ := ed25519.GenerateKey(rand.Reader)
+
+	// 1. COMMIT impersonating r3, signed with an attacker key
+	forged := &Message{Type: MsgCommit, View: 0, Seq: 1, Digest: Digest([]byte("x")), ReplicaID: "r3"}
+	forged.Sign(attackerKey)
+	if code := postJSON(t, target+"/bft/message", forged); code != http.StatusForbidden {
+		t.Errorf("Forged COMMIT returned HTTP %d, expected 403", code)
+	}
+
+	// 2. PRE-PREPARE impersonating the primary, with a garbage signature
+	noop := NoopRequest(1)
+	garbage := &Message{Type: MsgPrePrepare, View: 0, Seq: 1, Digest: noop.Digest(), ReplicaID: "r1", Request: noop, Sig: "Z2FyYmFnZQ=="}
+	if code := postJSON(t, target+"/bft/message", garbage); code != http.StatusForbidden {
+		t.Errorf("Garbage-signed PRE-PREPARE returned HTTP %d, expected 403", code)
+	}
+
+	// 3. Message from an identity outside the replica set
+	outsider := &Message{Type: MsgPrepare, View: 0, Seq: 1, Digest: noop.Digest(), ReplicaID: "r99"}
+	outsider.Sign(attackerKey)
+	if code := postJSON(t, target+"/bft/message", outsider); code != http.StatusForbidden {
+		t.Errorf("Message from unknown replica returned HTTP %d, expected 403", code)
+	}
+
+	// 4. A replica's valid signature on a message claiming to be from another replica
+	impersonation := &Message{Type: MsgPrepare, View: 0, Seq: 1, Digest: noop.Digest(), ReplicaID: "r4"}
+	impersonation.Sign(c.dep.ReplicaKeys["r3"])
+	if code := postJSON(t, target+"/bft/message", impersonation); code != http.StatusForbidden {
+		t.Errorf("Impersonated message returned HTTP %d, expected 403", code)
+	}
+
+	// 5. Client request with a forged signature
+	req := &Request{ClientID: "ingestion", ClientSeq: 1, Timestamp: time.Now().UnixMilli(), Op: OpStore, DeviceID: "evil", Temperature: 99.0}
+	req.Sign(attackerKey)
+	if code := postJSON(t, target+"/bft/request", req); code != http.StatusForbidden {
+		t.Errorf("Forged client request returned HTTP %d, expected 403", code)
+	}
+
+	// 6. Correctly signed but structurally invalid message is a bad request, not accepted
+	if code := postJSON(t, target+"/bft/message", map[string]string{"type": "BOGUS", "replica_id": "r3"}); code != http.StatusBadRequest {
+		t.Errorf("Unknown message type returned HTTP %d, expected 400", code)
+	}
+
+	resp, err := http.Get(target + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics failed: %v", err)
+	}
+	metrics, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, want := range []string{`reason="bad_signature"`, `reason="unknown_sender"`, `reason="invalid_client_request"`, "bft_view{", "bft_last_executed_seq{"} {
+		if !strings.Contains(string(metrics), want) {
+			t.Errorf("Metrics missing %s", want)
+		}
+	}
+	if got := c.lastExecuted(1); got != 0 {
+		t.Errorf("Forged traffic changed the state: last executed %d", got)
+	}
+
+	// The cluster still works normally afterwards
+	c.mustStore(21.0)
+}
+
+// TestInvalidViewChangeRejected verifies that a VIEW-CHANGE with a forged prepared
+// certificate cannot be used to inject a request into the new view.
+func TestInvalidViewChangeRejected(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+	r := c.replicas[1]
+
+	evil := &Request{ClientID: "ingestion", ClientSeq: 1, Op: OpStore, DeviceID: "evil", Temperature: 99.0}
+	evil.Sign(c.dep.ClientKeys["ingestion"])
+	pp := &Message{Type: MsgPrePrepare, View: 0, Seq: 1, Digest: evil.Digest(), ReplicaID: "r1", Request: evil}
+	pp.Sign(c.dep.ReplicaKeys["r4"]) // not the primary's key
+	vc := &Message{
+		Type: MsgViewChange, View: 1, Seq: 0, StateDigest: GenesisDigest, ReplicaID: "r4",
+		Prepared: []*PreparedCert{{PrePrepare: pp}},
+	}
+	if err := r.validateViewChange(vc); err == nil {
+		t.Errorf("View change with a forged prepared certificate was accepted")
+	}
+
+	// Stable checkpoint claims need 2f+1 signatures
+	cp := &Message{Type: MsgCheckpoint, Seq: 5, StateDigest: "abc", ReplicaID: "r4"}
+	cp.Sign(c.dep.ReplicaKeys["r4"])
+	vc2 := &Message{Type: MsgViewChange, View: 1, Seq: 5, StateDigest: "abc", ReplicaID: "r4", Checkpoints: []*Message{cp}}
+	if err := r.validateViewChange(vc2); err == nil {
+		t.Errorf("View change with a single-signature checkpoint proof was accepted")
+	}
+}
+
+// TestCorruptedReplicaRepairsItself verifies that the state digest covers the stored values:
+// a replica that stored tampered values diverges from the stable checkpoint, and once it is
+// restored to honest code it discards its corrupted state and rebuilds it by state transfer.
+func TestCorruptedReplicaRepairsItself(t *testing.T) {
+	c := newTestCluster(t, 4, map[string]string{"r3": ByzantineTamper})
+	for i := 0; i < 6; i++ {
+		c.mustStore(20.0 + float64(i))
+	}
+	waitFor(t, 3*time.Second, "a stable checkpoint at seq 5 on r1", func() bool {
+		return c.replicas[0].StableCheckpoint().Seq >= 5
+	})
+	stable := c.replicas[0].StableCheckpoint()
+	waitFor(t, 3*time.Second, "tampering r3 to execute seq 5", func() bool { return c.lastExecuted(2) >= 5 })
+	if own, _ := c.replicas[2].store.StateAt(stable.Seq); own == stable.StateDigest {
+		t.Fatalf("Tampering replica should not match the stable checkpoint digest")
+	}
+
+	// Restore r3 to honest code, keeping its corrupted database
+	c.crash(2)
+	delete(c.byz, "r3")
+	c.start(2)
+	waitFor(t, 5*time.Second, "r3 to repair its state to the stable checkpoint", func() bool {
+		own, err := c.replicas[2].store.StateAt(stable.Seq)
+		return err == nil && own == stable.StateDigest
+	})
+	c.replicas[2].mu.Lock()
+	repairs := c.replicas[2].repairsTotal
+	c.replicas[2].mu.Unlock()
+	if repairs == 0 {
+		t.Errorf("Expected r3 to report a state repair")
+	}
+	want, _ := c.replicas[0].Query(stable.Seq, "")
+	got, err := c.replicas[2].Query(stable.Seq, "")
+	if err != nil || got.Average != want.Average || got.StateDigest != want.StateDigest {
+		t.Errorf("Repaired replica answers differently: %+v vs %+v (%v)", got, want, err)
+	}
+}
+
+// TestLaggingCorruptedReplicaRepairsItself covers a corrupted replica that is also behind:
+// every transfer fails to reproduce the checkpoint from its own state, and once f + 1 peers
+// disagree with it the replica concludes its own state is corrupted and rebuilds it.
+func TestLaggingCorruptedReplicaRepairsItself(t *testing.T) {
+	c := newTestCluster(t, 4, map[string]string{"r3": ByzantineTamper})
+	for i := 0; i < 3; i++ {
+		c.mustStore(20.0 + float64(i))
+	}
+	waitFor(t, 3*time.Second, "tampering r3 to execute 3 requests", func() bool { return c.lastExecuted(2) >= 3 })
+
+	c.crash(2)
+	for i := 0; i < 8; i++ {
+		c.mustStore(30.0 + float64(i))
+	}
+	waitFor(t, 3*time.Second, "a stable checkpoint at seq 10 on r1", func() bool {
+		return c.replicas[0].StableCheckpoint().Seq >= 10
+	})
+	stable := c.replicas[0].StableCheckpoint()
+
+	delete(c.byz, "r3")
+	c.start(2)
+	waitFor(t, 8*time.Second, "lagging corrupted r3 to repair and catch up", func() bool {
+		own, err := c.replicas[2].store.StateAt(stable.Seq)
+		return err == nil && own == stable.StateDigest
+	})
+}
+
+// TestNewViewLetsLaggingReplicasCatchUp covers a full watermark window with no stable
+// checkpoint: only the lagging replica can complete the quorum for the checkpoint, so the
+// replicas that already executed the window must still vote when the new view re-proposes it.
+func TestNewViewLetsLaggingReplicasCatchUp(t *testing.T) {
+	c := newTestCluster(t, 4, map[string]string{"r3": ByzantineTamper})
+	c.crash(3)
+	for i := 0; i < 10; i++ {
+		c.mustStore(20.0 + float64(i))
+	}
+	if s := c.replicas[0].StableCheckpoint().Seq; s != 0 {
+		t.Fatalf("Expected no stable checkpoint while r3 tampers and r4 is down, got %d", s)
+	}
+
+	c.crash(2)
+	delete(c.byz, "r3")
+	c.start(2)
+	c.start(3)
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if _, err = c.store(30.0); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("Write did not commit after the view change: %v", err)
+	}
+	waitFor(t, 5*time.Second, "r4 to execute the re-proposed window and a stable checkpoint at 10", func() bool {
+		return c.lastExecuted(3) >= 10 && c.replicas[0].StableCheckpoint().Seq >= 10
+	})
+	waitFor(t, 5*time.Second, "r3 to repair its tampered state", func() bool {
+		stable := c.replicas[0].StableCheckpoint()
+		own, err := c.replicas[2].store.StateAt(stable.Seq)
+		return err == nil && own == stable.StateDigest
+	})
+}

@@ -25,7 +25,8 @@ NC='\033[0m' # No Color
 # ------------------------------------------------------------------------------
 PORT_REGISTRY="5050"
 PORT_INGESTION="5001"
-PORT_STORAGE="5002"
+# BFT storage replicas r1..r4 (n = 4, f = 1), one local process and database each
+REPLICA_PORTS=("5011" "5012" "5013" "5014")
 PORT_ANALYTICS="5003"
 PORT_TEMPERATURE="5000"
 PORT_HEALTH_EXP="8000"
@@ -33,7 +34,10 @@ PORT_DIAG_EXP="8001"
 
 REGISTRY_URL="http://127.0.0.1:${PORT_REGISTRY}"
 INGESTION_URL="http://127.0.0.1:${PORT_INGESTION}"
-STORAGE_URL="http://127.0.0.1:${PORT_STORAGE}"
+REPLICA_URLS=()
+for p in "${REPLICA_PORTS[@]}"; do
+    REPLICA_URLS+=("http://127.0.0.1:${p}")
+done
 ANALYTICS_URL="http://127.0.0.1:${PORT_ANALYTICS}"
 TEMPERATURE_URL="http://127.0.0.1:${PORT_TEMPERATURE}"
 HEALTH_EXP_URL="http://127.0.0.1:${PORT_HEALTH_EXP}"
@@ -43,8 +47,8 @@ DEMO_DIR="/tmp/ssle_live_demo"
 ACCESS_LOG_PATH="${DEMO_DIR}/ingestion_access.log"
 REGISTRY_ACCESS_LOG_PATH="${DEMO_DIR}/registry_access.log"
 STORAGE_ACCESS_LOG_PATH="${DEMO_DIR}/storage_access.log"
+BFT_KEY_DIR="${DEMO_DIR}/bft_keys"
 ANALYTICS_ACCESS_LOG_PATH="${DEMO_DIR}/analytics_access.log"
-DB_PATH="${DEMO_DIR}/temp_data.db"
 HMAC_SECRET="ssle-demo-shared-secret-key-32b"
 ADMIN_TOKEN="ssle-admin-secret-token-2026"
 
@@ -143,7 +147,7 @@ cleanup() {
     done
 
     # Purge ports idempotently
-    for p in "$PORT_REGISTRY" "$PORT_INGESTION" "$PORT_STORAGE" "$PORT_ANALYTICS" \
+    for p in "$PORT_REGISTRY" "$PORT_INGESTION" "${REPLICA_PORTS[@]}" "$PORT_ANALYTICS" \
              "$PORT_TEMPERATURE" "$PORT_HEALTH_EXP" "$PORT_DIAG_EXP"; do
         if command -v fuser &>/dev/null; then
             fuser -k -s "${p}/tcp" 2>/dev/null || true
@@ -172,10 +176,10 @@ done
 
 # Prepare clean workspace
 mkdir -p "$DEMO_DIR"
-rm -f "${DEMO_DIR}/*.log" "$DB_PATH" 2>/dev/null || true
+rm -rf "${DEMO_DIR}"/*.log "${DEMO_DIR}"/replica_r*.db "$BFT_KEY_DIR" 2>/dev/null || true
 
 # Purge any stale processes on our target ports
-for p in "$PORT_REGISTRY" "$PORT_INGESTION" "$PORT_STORAGE" "$PORT_ANALYTICS" \
+for p in "$PORT_REGISTRY" "$PORT_INGESTION" "${REPLICA_PORTS[@]}" "$PORT_ANALYTICS" \
          "$PORT_TEMPERATURE" "$PORT_HEALTH_EXP" "$PORT_DIAG_EXP"; do
     if command -v fuser &>/dev/null; then
         fuser -k -s "${p}/tcp" 2>/dev/null || true
@@ -184,11 +188,11 @@ done
 
 # Compile binaries if needed
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ]; then
+if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ]; then
     ./build_binaries.sh >/dev/null 2>&1 || {
         log_info "Compiling binaries via go build..."
         mkdir -p ./bin
-        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter; do
+        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen; do
             go build -o "./bin/$s" "./cmd/$s"
         done
     }
@@ -212,25 +216,39 @@ TRACKED_PIDS+=($REG_PID)
 
 sleep 0.5
 
-log_info "Starting [2/7] Storage Service on :${PORT_STORAGE} (SQLite Backend & SIEM Monitored)..."
-PORT="${PORT_STORAGE}" \
-SERVICE_URL="${STORAGE_URL}" \
-REGISTRY_URL="${REGISTRY_URL}/register" \
-DB_PATH="${DB_PATH}" \
-ACCESS_LOG_PATH="${STORAGE_ACCESS_LOG_PATH}" \
-ENABLE_RATE_LIMIT="true" \
-RATE_LIMIT_RPS="30.0" \
-./bin/storage > "${DEMO_DIR}/storage.log" 2>&1 &
-STORE_PID=$!
-TRACKED_PIDS+=($STORE_PID)
+log_info "Generating BFT membership (static replica set and Ed25519 keys) in ${BFT_KEY_DIR}..."
+REPLICA_URL_LIST=$(IFS=,; echo "${REPLICA_URLS[*]}")
+./bin/bft_keygen -urls "$REPLICA_URL_LIST" -clients ingestion -out "$BFT_KEY_DIR" > "${DEMO_DIR}/bft_keygen.log" 2>&1
+
+REPLICA_PIDS=()
+for i in "${!REPLICA_PORTS[@]}"; do
+    rid="r$((i + 1))"
+    log_info "Starting [2/7] BFT Storage Replica ${rid} on :${REPLICA_PORTS[$i]} (own SQLite database, signed PBFT messages)..."
+    PORT="${REPLICA_PORTS[$i]}" \
+    SERVICE_URL="${REPLICA_URLS[$i]}" \
+    REGISTRY_URL="${REGISTRY_URL}/register" \
+    DB_PATH="${DEMO_DIR}/replica_${rid}.db" \
+    BFT_CONFIG="${BFT_KEY_DIR}/bft_config.json" \
+    BFT_REPLICA_ID="${rid}" \
+    BFT_PRIVATE_KEY="${BFT_KEY_DIR}/${rid}.key" \
+    LOGICAL_ENV="local:storage-${rid}" \
+    ACCESS_LOG_PATH="${STORAGE_ACCESS_LOG_PATH}" \
+    ENABLE_RATE_LIMIT="true" \
+    RATE_LIMIT_RPS="30.0" \
+    ./bin/storage > "${DEMO_DIR}/storage_${rid}.log" 2>&1 &
+    REPLICA_PIDS+=($!)
+    TRACKED_PIDS+=($!)
+done
 
 sleep 0.5
 
-log_info "Starting [3/7] Ingestion Gateway on :${PORT_INGESTION} (Hardened & Monitored)..."
+log_info "Starting [3/7] Ingestion Gateway on :${PORT_INGESTION} (Hardened, Monitored & BFT Client)..."
 PORT="${PORT_INGESTION}" \
 SERVICE_URL="${INGESTION_URL}" \
 REGISTRY_URL="${REGISTRY_URL}" \
-STORAGE_URL="${STORAGE_URL}" \
+BFT_CONFIG="${BFT_KEY_DIR}/bft_config.json" \
+BFT_CLIENT_ID="ingestion" \
+BFT_PRIVATE_KEY="${BFT_KEY_DIR}/ingestion.key" \
 ACCESS_LOG_PATH="${ACCESS_LOG_PATH}" \
 ENABLE_RATE_LIMIT="true" \
 RATE_LIMIT_RPS="5.0" \
@@ -248,11 +266,11 @@ TRACKED_PIDS+=($INGEST_PID)
 
 sleep 0.5
 
-log_info "Starting [4/7] Analytics Service on :${PORT_ANALYTICS} (Math Computation & SIEM Monitored)..."
+log_info "Starting [4/7] Analytics Service on :${PORT_ANALYTICS} (BFT Snapshot Reads & SIEM Monitored)..."
 PORT="${PORT_ANALYTICS}" \
 SERVICE_URL="${ANALYTICS_URL}" \
 REGISTRY_URL="${REGISTRY_URL}" \
-DB_PATH="${DB_PATH}" \
+BFT_CONFIG="${BFT_KEY_DIR}/bft_config.json" \
 ACCESS_LOG_PATH="${ANALYTICS_ACCESS_LOG_PATH}" \
 ENABLE_RATE_LIMIT="true" \
 RATE_LIMIT_RPS="30.0" \
@@ -293,7 +311,10 @@ TRACKED_PIDS+=($DIAG_EXP_PID)
 log_info "Verifying health probes across all services..."
 PROBES=(
     "Registry:${REGISTRY_URL}/health"
-    "Storage:${STORAGE_URL}/health"
+    "Storage-r1:${REPLICA_URLS[0]}/health"
+    "Storage-r2:${REPLICA_URLS[1]}/health"
+    "Storage-r3:${REPLICA_URLS[2]}/health"
+    "Storage-r4:${REPLICA_URLS[3]}/health"
     "Ingestion:${INGESTION_URL}/health"
     "Analytics:${ANALYTICS_URL}/health"
     "Temperature:${TEMPERATURE_URL}/health"
@@ -324,7 +345,9 @@ echo ""
 printf "%-18s | %-6s | %-24s | %-12s\n" "Microservice" "PID" "Endpoint URL" "Status"
 echo "--------------------------------------------------------------------------------"
 printf "%-18s | %-6s | %-24s | %-12s\n" "1. Registry" "$REG_PID" "$REGISTRY_URL" "RUNNING (200)"
-printf "%-18s | %-6s | %-24s | %-12s\n" "2. Storage" "$STORE_PID" "$STORAGE_URL" "RUNNING (200)"
+for i in "${!REPLICA_PORTS[@]}"; do
+    printf "%-18s | %-6s | %-24s | %-12s\n" "2. Storage r$((i + 1))" "${REPLICA_PIDS[$i]}" "${REPLICA_URLS[$i]}" "RUNNING (200)"
+done
 printf "%-18s | %-6s | %-24s | %-12s\n" "3. Ingestion" "$INGEST_PID" "$INGESTION_URL" "RUNNING (200)"
 printf "%-18s | %-6s | %-24s | %-12s\n" "4. Analytics" "$ANALYTICS_PID" "$ANALYTICS_URL" "RUNNING (200)"
 printf "%-18s | %-6s | %-24s | %-12s\n" "5. Temperature" "$TEMP_PID" "$TEMPERATURE_URL" "RUNNING (200)"
@@ -364,10 +387,10 @@ print_stage "3/9" "End-to-End Cryptographic Telemetry Pipeline"
 log_info "Waiting for Edge Sensor to transmit signed readings (HMAC-SHA256)..."
 sleep 4
 
-log_info "Querying calculated temperature average from Analytics service (GET ${ANALYTICS_URL}/average)..."
+log_info "Querying BFT snapshot average from Analytics service (GET ${ANALYTICS_URL}/average, f+1 matching replicas)..."
 AVG_DATA=$(curl -s "${ANALYTICS_URL}/average")
 echo -e "   ${GREEN}✓${NC} Analytics Response: ${BOLD}${AVG_DATA}${NC}"
-log_success "Telemetry successfully ingested, cryptographically verified, persisted, and processed!"
+log_success "Telemetry successfully ingested, cryptographically verified, ordered by BFT consensus, and processed!"
 
 # ------------------------------------------------------------------------------
 # STAGE 4: Threat 1 — Shellshock Command Injection & SIEM Logging
@@ -575,6 +598,7 @@ if [ "$KEEP_ALIVE" = true ]; then
     echo -e "  - Registry:         ${CYAN}${REGISTRY_URL}${NC}"
     echo -e "  - Ingestion:        ${CYAN}${INGESTION_URL}${NC}"
     echo -e "  - Analytics:        ${CYAN}${ANALYTICS_URL}${NC}"
+    echo -e "  - Storage replicas: ${CYAN}${REPLICA_URLS[*]}${NC}"
     echo -e "  - Health Exporter:  ${CYAN}${HEALTH_EXP_URL}/metrics${NC}"
     echo -e "  - Diagnostics:      ${CYAN}${DIAG_EXP_URL}/metrics${NC}"
     echo -e "\n${YELLOW}Press Ctrl+C at any time to gracefully shutdown all services.${NC}\n"

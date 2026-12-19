@@ -113,6 +113,8 @@ func main() {
 		registryURL = "http://localhost:5050"
 	}
 
+	initBFTClient()
+
 	accessLogger = function.NewAccessLogger("ingestion", accessLogPath)
 	if accessLogger != nil {
 		defer accessLogger.Close()
@@ -217,6 +219,13 @@ func main() {
 				})
 				return
 			}
+		}
+
+		// BFT mode (Project 2): order the reading through the replicated storage and accept
+		// the result only once f + 1 replicas return the same signed reply.
+		if bftClient != nil {
+			storeViaBFT(w, r, devID, reading)
+			return
 		}
 
 		// Resolve storage URL: either from STORAGE_URL env or via dynamic discovery

@@ -23,7 +23,7 @@ NC='\033[0m' # No Color
 # Default Configuration
 # ------------------------------------------------------------------------------
 BASE_IMAGE="${BASE_IMAGE:-images:ubuntu/22.04}"
-SHARED_HOST_DIR="${SHARED_HOST_DIR:-/var/lib/ssle-data}"
+BFT_REPLICAS="${BFT_REPLICAS:-4}"
 HMAC_SECRET="ssle-demo-shared-secret-key-32b"
 ADMIN_TOKEN="ssle-admin-secret-token-2026"
 
@@ -48,7 +48,7 @@ for arg in "$@"; do
             echo -e "  -h, --help          Show this help message and exit\n"
             echo -e "Environment Overrides:"
             echo -e "  BASE_IMAGE          Base Incus image (default: images:ubuntu/22.04)"
-            echo -e "  SHARED_HOST_DIR     Shared database host path (default: /var/lib/ssle-data)"
+            echo -e "  BFT_REPLICAS        Number of BFT storage replicas n, tolerating f = (n-1)/3 (default: 4)"
             exit 0
             ;;
     esac
@@ -103,23 +103,35 @@ log_success "Incus daemon is healthy and accessible."
 
 # Ensure binaries are compiled
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ]; then
+if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ] || [ ! -f "bin/bft_keygen" ]; then
     ./build_binaries.sh
 fi
 log_success "All static Go binaries compiled successfully."
 
 # ------------------------------------------------------------------------------
-# Step 1: Prepare Shared Host Storage for SQLite
+# Step 1: Generate the BFT Storage Membership (Static Replica Set & Ed25519 Keys)
 # ------------------------------------------------------------------------------
-log_banner "Step 1: Preparing Shared Host Storage"
-log_info "Creating shared directory on host: ${SHARED_HOST_DIR}"
-if [ -d "$SHARED_HOST_DIR" ]; then
-    sudo chmod 777 "$SHARED_HOST_DIR" 2>/dev/null || chmod 777 "$SHARED_HOST_DIR" 2>/dev/null || true
-else
-    sudo mkdir -p "$SHARED_HOST_DIR" 2>/dev/null || mkdir -p "$SHARED_HOST_DIR"
-    sudo chmod 777 "$SHARED_HOST_DIR" 2>/dev/null || chmod 777 "$SHARED_HOST_DIR"
+log_banner "Step 1: Generating BFT Storage Membership (n=${BFT_REPLICAS})"
+
+if ! [[ "$BFT_REPLICAS" =~ ^[0-9]+$ ]] || [ "$BFT_REPLICAS" -lt 4 ]; then
+    log_error "BFT_REPLICAS must be an integer >= 4 (n = 3f + 1 with f >= 1), got '${BFT_REPLICAS}'."
+    exit 1
 fi
-log_success "Shared database host directory ready."
+
+STORAGE_REPLICAS=()
+REPLICA_URLS=()
+for i in $(seq 1 "$BFT_REPLICAS"); do
+    STORAGE_REPLICAS+=("ssle-storage-r${i}")
+    REPLICA_URLS+=("http://ssle-storage-r${i}.incus:5002")
+done
+
+# Keys exist on the host only for the duration of the deployment: each private key is
+# pushed to its own container and the temporary directory is removed on exit.
+BFT_KEY_DIR=$(mktemp -d /tmp/ssle_bft_keys_XXXXXX)
+trap 'rm -rf "$BFT_KEY_DIR"' EXIT
+REPLICA_URL_LIST=$(IFS=,; echo "${REPLICA_URLS[*]}")
+./bin/bft_keygen -urls "$REPLICA_URL_LIST" -clients ingestion -out "$BFT_KEY_DIR"
+log_success "Generated static BFT membership and per-member Ed25519 keys."
 
 # ------------------------------------------------------------------------------
 # Step 2: Launch SOA Microservice Containers
@@ -128,7 +140,7 @@ log_banner "Step 2: Launching Incus Microservice Containers"
 
 CORE_SERVICES=(
     "ssle-registry"
-    "ssle-storage"
+    "${STORAGE_REPLICAS[@]}"
     "ssle-ingestion"
     "ssle-analytics"
     "ssle-temperature"
@@ -148,24 +160,27 @@ log_info "Waiting 6 seconds for container network initialization..."
 sleep 6
 
 # ------------------------------------------------------------------------------
-# Step 3: Attach Shared Disk Devices
+# Step 3: Distribute the BFT Membership & Private Keys
 # ------------------------------------------------------------------------------
-log_banner "Step 3: Configuring Shared Disk Mounts"
+log_banner "Step 3: Distributing BFT Membership & Private Keys"
 
-if ! incus config device show ssle-storage 2>/dev/null | grep -q "shared-db"; then
-    log_info "Attaching shared-db device to ssle-storage (/data)..."
-    incus config device add ssle-storage shared-db disk source="$SHARED_HOST_DIR" path=/data
-else
-    log_info "Device 'shared-db' already attached to ssle-storage."
-fi
+for replica in "${STORAGE_REPLICAS[@]}"; do
+    rid="${replica#ssle-storage-}"
+    log_info "Pushing bft_config.json and ${rid}.key -> ${replica}:/etc/ssle/bft/..."
+    incus exec "$replica" -- mkdir -p /etc/ssle/bft
+    incus file push "${BFT_KEY_DIR}/bft_config.json" "${replica}/etc/ssle/bft/bft_config.json" --mode 0644
+    incus file push "${BFT_KEY_DIR}/${rid}.key" "${replica}/etc/ssle/bft/${rid}.key" --mode 0600
+done
 
-if ! incus config device show ssle-analytics 2>/dev/null | grep -q "shared-db"; then
-    log_info "Attaching shared-db device to ssle-analytics (/data)..."
-    incus config device add ssle-analytics shared-db disk source="$SHARED_HOST_DIR" path=/data
-else
-    log_info "Device 'shared-db' already attached to ssle-analytics."
-fi
-log_success "Shared database volumes mounted at /data."
+log_info "Pushing bft_config.json and ingestion.key -> ssle-ingestion:/etc/ssle/bft/..."
+incus exec ssle-ingestion -- mkdir -p /etc/ssle/bft
+incus file push "${BFT_KEY_DIR}/bft_config.json" ssle-ingestion/etc/ssle/bft/bft_config.json --mode 0644
+incus file push "${BFT_KEY_DIR}/ingestion.key" ssle-ingestion/etc/ssle/bft/ingestion.key --mode 0600
+
+log_info "Pushing bft_config.json -> ssle-analytics:/etc/ssle/bft/ (read-only client, no private key)..."
+incus exec ssle-analytics -- mkdir -p /etc/ssle/bft
+incus file push "${BFT_KEY_DIR}/bft_config.json" ssle-analytics/etc/ssle/bft/bft_config.json --mode 0644
+log_success "BFT membership distributed; each private key is present only in its own container."
 
 # ------------------------------------------------------------------------------
 # Step 4: Push Compiled Binaries to Containers
@@ -175,8 +190,10 @@ log_banner "Step 4: Pushing Compiled Static Binaries"
 log_info "Pushing binary 'registry' -> ssle-registry..."
 incus file push bin/registry ssle-registry/usr/local/bin/registry --mode 0755
 
-log_info "Pushing binary 'storage' -> ssle-storage..."
-incus file push bin/storage ssle-storage/usr/local/bin/storage --mode 0755
+for replica in "${STORAGE_REPLICAS[@]}"; do
+    log_info "Pushing binary 'storage' -> ${replica}..."
+    incus file push bin/storage "${replica}/usr/local/bin/storage" --mode 0755
+done
 
 log_info "Pushing binary 'ingestion' & 'attacker' -> ssle-ingestion..."
 incus file push bin/ingestion ssle-ingestion/usr/local/bin/ingestion --mode 0755
@@ -229,28 +246,34 @@ systemctl daemon-reload
 systemctl enable --now ssle-registry
 '
 
-# --- 2. Storage Service (:5002) ---
-log_info "Configuring systemd service for ssle-storage..."
-incus exec ssle-storage -- mkdir -p /var/log/ssle
-incus exec ssle-storage -- bash -c 'cat << "EOF" > /etc/systemd/system/ssle-storage.service
+# --- 2. BFT Storage Replicas (:5002, one container each) ---
+for i in $(seq 1 "$BFT_REPLICAS"); do
+    replica="ssle-storage-r${i}"
+    unit_file="${BFT_KEY_DIR}/ssle-storage-replica.service"
+    log_info "Configuring systemd service for ${replica} (BFT replica r${i}, own SQLite database)..."
+    incus exec "$replica" -- mkdir -p /var/log/ssle /var/lib/ssle
+    # Installed as /etc/systemd/system/ssle-storage-replica.service inside each replica container
+    cat > "$unit_file" << EOF
 [Unit]
-Description=SSLE SQLite Storage Service
+Description=SSLE BFT Storage Replica r${i}
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/data
 Environment="PORT=5002"
-Environment="SERVICE_URL=http://ssle-storage.incus:5002"
+Environment="SERVICE_URL=http://${replica}.incus:5002"
 Environment="REGISTRY_URL=http://ssle-registry.incus:5050/register"
-Environment="DB_PATH=/data/temp_data.db"
+Environment="DB_PATH=/var/lib/ssle/replica.db"
+Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"
+Environment="BFT_REPLICA_ID=r${i}"
+Environment="BFT_PRIVATE_KEY=/etc/ssle/bft/r${i}.key"
 Environment="ACCESS_LOG_PATH=/var/log/ssle/storage_access.log"
 Environment="ENABLE_RATE_LIMIT=true"
 Environment="RATE_LIMIT_RPS=30.0"
 Environment="SERVICE_REGION=pt-aveiro"
 Environment="SERVICE_ZONE=lab-ssle"
 Environment="PHYSICAL_HOST=vm-node-1"
-Environment="LOGICAL_ENV=incus:ssle-storage"
+Environment="LOGICAL_ENV=incus:${replica}"
 ExecStart=/usr/local/bin/storage
 Restart=always
 RestartSec=2s
@@ -258,9 +281,9 @@ RestartSec=2s
 [Install]
 WantedBy=multi-user.target
 EOF
-systemctl daemon-reload
-systemctl enable --now ssle-storage
-'
+    incus file push "$unit_file" "${replica}/etc/systemd/system/ssle-storage-replica.service" --mode 0644
+    incus exec "$replica" -- bash -c 'systemctl daemon-reload && systemctl enable --now ssle-storage-replica'
+done
 
 # --- 3. Ingestion Gateway (:5001) ---
 log_info "Configuring systemd service for ssle-ingestion (Hardened Gateway)..."
@@ -275,7 +298,9 @@ Type=simple
 Environment="PORT=5001"
 Environment="SERVICE_URL=http://ssle-ingestion.incus:5001"
 Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
-Environment="STORAGE_URL=http://ssle-storage.incus:5002"
+Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"
+Environment="BFT_CLIENT_ID=ingestion"
+Environment="BFT_PRIVATE_KEY=/etc/ssle/bft/ingestion.key"
 Environment="ACCESS_LOG_PATH=/var/log/ssle/ingestion_access.log"
 Environment="ENABLE_RATE_LIMIT=true"
 Environment="RATE_LIMIT_RPS=15.0"
@@ -307,16 +332,15 @@ log_info "Configuring systemd service for ssle-analytics..."
 incus exec ssle-analytics -- mkdir -p /var/log/ssle
 incus exec ssle-analytics -- bash -c 'cat << "EOF" > /etc/systemd/system/ssle-analytics.service
 [Unit]
-Description=SSLE Analytics Service
+Description=SSLE Analytics Service (BFT Snapshot Reads)
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/data
 Environment="PORT=5003"
 Environment="SERVICE_URL=http://ssle-analytics.incus:5003"
 Environment="REGISTRY_URL=http://ssle-registry.incus:5050"
-Environment="DB_PATH=/data/temp_data.db"
+Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"
 Environment="ACCESS_LOG_PATH=/var/log/ssle/analytics_access.log"
 Environment="ENABLE_RATE_LIMIT=true"
 Environment="RATE_LIMIT_RPS=30.0"
@@ -405,7 +429,7 @@ systemctl daemon-reload
 systemctl enable --now ssle-health-exporter
 systemctl enable --now ssle-diagnostics-exporter
 '
-log_success "All 6 microservice and exporter systemd units installed and running."
+log_success "All microservice, ${BFT_REPLICAS} storage replica and exporter systemd units installed and running."
 
 # ------------------------------------------------------------------------------
 # Step 6: Deploy Prometheus Monitoring Container
@@ -540,16 +564,19 @@ with open(conf_path, "w") as f:
     fi
     log_info "Detected Wazuh Manager address: ${WAZUH_IP}"
 
-    CORE_SERVICES=("ssle-ingestion" "ssle-registry" "ssle-storage" "ssle-analytics")
+    CORE_SERVICES=("ssle-ingestion" "ssle-registry" "${STORAGE_REPLICAS[@]}" "ssle-analytics")
     declare -A SERVICE_PORTS=(
         ["ssle-ingestion"]="5001"
         ["ssle-registry"]="5050"
-        ["ssle-storage"]="5002"
         ["ssle-analytics"]="5003"
     )
+    for replica in "${STORAGE_REPLICAS[@]}"; do
+        SERVICE_PORTS["$replica"]="5002"
+    done
 
     for svc in "${CORE_SERVICES[@]}"; do
         short_name="${svc#ssle-}"
+        short_name="${short_name%-r[0-9]*}" # storage replicas log to storage_access.log
         svc_port="${SERVICE_PORTS[$svc]}"
         log_info "Hardening container '${svc}' (iptables firewall + wazuh-agent + ${short_name}_access.log)..."
 
@@ -610,6 +637,11 @@ incus list "ssle-|prometheus-|wazuh-"
 echo -e "\n${BOLD}=== Service Registry Catalog (GET http://ssle-registry.incus:5050/services) ===${NC}"
 incus exec ssle-registry -- curl -s http://localhost:5050/services | (command -v jq &>/dev/null && jq . || cat) || true
 
+echo -e "\n${BOLD}=== BFT Storage Replicas (GET http://ssle-storage-rN.incus:5002/health) ===${NC}"
+for replica in "${STORAGE_REPLICAS[@]}"; do
+    incus exec "$replica" -- curl -s http://localhost:5002/health | (command -v jq &>/dev/null && jq -c '{replica_id, view, primary, last_executed, stable_seq}' || cat) || true
+done
+
 echo -e "\n${BOLD}=== Analytics Calculated Average (GET http://ssle-analytics.incus:5003/average) ===${NC}"
 incus exec ssle-analytics -- curl -s http://localhost:5003/average | (command -v jq &>/dev/null && jq . || cat) || true
 
@@ -629,7 +661,9 @@ REG_IP=$(incus list ssle-registry --format csv -c 4 2>/dev/null | awk '{print $1
 printf "%-22s | %-18s | %-12s | %-26s\n" "Container Name" "IPv4 Address" "Port(s)" "Role"
 echo "--------------------------------------------------------------------------------"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-registry" "$REG_IP" "5050" "FQSN Service Registry"
-printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-storage" "$(incus list ssle-storage --format csv -c 4 | awk '{print $1}')" "5002" "SQLite Storage (/data)"
+for replica in "${STORAGE_REPLICAS[@]}"; do
+    printf "%-22s | %-18s | %-12s | %-26s\n" "$replica" "$(incus list "$replica" --format csv -c 4 | awk '{print $1}')" "5002" "BFT Storage Replica ${replica#ssle-storage-}"
+done
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-ingestion" "$INGEST_IP" "5001" "Gateway + Wazuh Agent"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-analytics" "$(incus list ssle-analytics --format csv -c 4 | awk '{print $1}')" "5003" "Math Average Worker"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-temperature" "$(incus list ssle-temperature --format csv -c 4 | awk '{print $1}')" "5000" "Edge HMAC Telemetry Sensor"

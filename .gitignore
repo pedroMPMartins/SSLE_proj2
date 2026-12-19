@@ -1,6 +1,7 @@
 bin/
 temp_data.db
 certs/
+bft_keys/
 __pycache__/
 
 # Latex

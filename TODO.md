@@ -40,22 +40,22 @@
 
 ## 2. Implementation - BFT replicated storage
 
-- [ ] Add a BFT mode to `cmd/storage` (replica logic in `internal/bft`), with:
-  - [ ] Its own local SQLite database per replica.
-  - [ ] Replica-to-replica messaging (pre-prepare / prepare / commit) with signed messages.
-  - [ ] Sequence numbers, request digests and a message log.
-  - [ ] Primary detection and view change (or a simplified version).
-  - [ ] Health and consensus metrics: current view, last committed sequence, and rejected messages.
-- [ ] Add a BFT client library in `internal/` used by ingestion (writes) and analytics (reads), which accepts a result after `f + 1` matching replies.
-- [ ] Register replicas in the registry with FQSN names (e.g. `...ssle-storage-r1.storage-replica`), so a misbehaving replica can be located quickly. This is a requirement carried over from Project 1.
-- [ ] Add a `byzantine` mode to `cmd/attacker` or the replica itself, covering:
-  - [ ] Tampering with stored values or replies.
-  - [ ] Equivocation: a malicious primary sends different orderings to different replicas.
-  - [ ] Silence or crash: the replica stops responding.
-  - [ ] Forged consensus messages.
-- [ ] Update `deploy.sh` and `cleanup.sh` to launch and remove 4 storage replica containers.
-- [ ] Update `run.sh` and `test_runner.sh` to start 4 local storage replicas on separate ports.
-- [ ] Unit and integration tests in `internal/` and `tests/`: commit with 1 faulty replica, failure to commit with `f + 1` faulty replicas, and rejection of forged signatures.
+- [x] Add a BFT mode to `cmd/storage` (replica logic in `internal/bft`), with:
+  - [x] Its own local SQLite database per replica.
+  - [x] Replica-to-replica messaging (pre-prepare / prepare / commit) with signed messages.
+  - [x] Sequence numbers, request digests and a message log.
+  - [x] Primary detection and view change (or a simplified version).
+  - [x] Health and consensus metrics: current view, last committed sequence, and rejected messages.
+- [x] Add a BFT client library in `internal/` used by ingestion (writes) and analytics (reads), which accepts a result after `f + 1` matching replies.
+- [x] Register replicas in the registry with FQSN names (e.g. `...ssle-storage-r1.storage-replica`), so a misbehaving replica can be located quickly. This is a requirement carried over from Project 1.
+- [x] Add a `byzantine` mode to `cmd/attacker` or the replica itself, covering:
+  - [x] Tampering with stored values or replies.
+  - [x] Equivocation: a malicious primary sends different orderings to different replicas.
+  - [x] Silence or crash: the replica stops responding.
+  - [x] Forged consensus messages.
+- [x] Update `deploy.sh` and `cleanup.sh` to launch and remove 4 storage replica containers.
+- [x] Update `run.sh` and `test_runner.sh` to start 4 local storage replicas on separate ports.
+- [x] Unit and integration tests in `internal/` and `tests/`: commit with 1 faulty replica, failure to commit with `f + 1` faulty replicas, and rejection of forged signatures.
 
 
 ## 3. Implementation - MTD on the ingestion gateway

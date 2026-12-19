@@ -64,6 +64,11 @@ func main() {
 		regEndpoint = strings.TrimSuffix(regEndpoint, "/") + "/register"
 	}
 
+	if os.Getenv("BFT_CONFIG") != "" {
+		runBFTMode(regEndpoint)
+		return
+	}
+
 	initDB()
 	defer db.Close()
 

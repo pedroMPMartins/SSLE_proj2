@@ -1291,8 +1291,13 @@ func TestDeployScriptLocationEnvironmentVariables(t *testing.T) {
 	}
 
 	// Every core service unit must set the four location variables read by BuildDefaultLocation
-	services := []string{"registry", "storage", "ingestion", "analytics", "temperature"}
+	// The storage replicas share one unit template whose container name is ${replica}
+	services := []string{"registry", "storage-replica", "ingestion", "analytics", "temperature"}
 	for _, svc := range services {
+		logicalEnv := "incus:ssle-" + svc
+		if svc == "storage-replica" {
+			logicalEnv = "incus:${replica}"
+		}
 		unitStart := strings.Index(script, "/etc/systemd/system/ssle-"+svc+".service")
 		if unitStart == -1 {
 			t.Errorf("Systemd unit for ssle-%s not found in deploy.sh", svc)
@@ -1309,12 +1314,78 @@ func TestDeployScriptLocationEnvironmentVariables(t *testing.T) {
 			`Environment="SERVICE_REGION=pt-aveiro"`,
 			`Environment="SERVICE_ZONE=lab-ssle"`,
 			`Environment="PHYSICAL_HOST=vm-node-1"`,
-			`Environment="LOGICAL_ENV=incus:ssle-` + svc + `"`,
+			`Environment="LOGICAL_ENV=` + logicalEnv + `"`,
 		}
 		for _, line := range expected {
 			if !strings.Contains(unit, line) {
 				t.Errorf("Systemd unit for ssle-%s is missing %s", svc, line)
 			}
 		}
+	}
+}
+
+// TestDeployScriptsBFTStorageReplicas checks that deploy.sh launches n BFT storage replica
+// containers (each with its own database and only its own private key), that the storage
+// clients use the BFT membership instead of a single storage URL, and that cleanup.sh
+// removes every replica container.
+func TestDeployScriptsBFTStorageReplicas(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "deploy.sh"))
+	if err != nil {
+		t.Fatalf("Failed to read deploy.sh: %v", err)
+	}
+	deploy := string(content)
+
+	required := []string{
+		`BFT_REPLICAS="${BFT_REPLICAS:-4}"`,
+		`STORAGE_REPLICAS+=("ssle-storage-r${i}")`,
+		`REPLICA_URLS+=("http://ssle-storage-r${i}.incus:5002")`,
+		`./bin/bft_keygen -urls "$REPLICA_URL_LIST" -clients ingestion -out "$BFT_KEY_DIR"`,
+		`"${STORAGE_REPLICAS[@]}"`,
+		`incus file push "${BFT_KEY_DIR}/${rid}.key" "${replica}/etc/ssle/bft/${rid}.key" --mode 0600`,
+		`incus file push "${BFT_KEY_DIR}/ingestion.key" ssle-ingestion/etc/ssle/bft/ingestion.key --mode 0600`,
+		`Environment="DB_PATH=/var/lib/ssle/replica.db"`,
+		`Environment="BFT_REPLICA_ID=r${i}"`,
+		`Environment="BFT_PRIVATE_KEY=/etc/ssle/bft/r${i}.key"`,
+		`Environment="SERVICE_URL=http://${replica}.incus:5002"`,
+		`Environment="BFT_CLIENT_ID=ingestion"`,
+		`trap 'rm -rf "$BFT_KEY_DIR"' EXIT`,
+	}
+	for _, line := range required {
+		if !strings.Contains(deploy, line) {
+			t.Errorf("deploy.sh is missing %s", line)
+		}
+	}
+
+	// The single storage container, its pinned URL and the shared database are gone
+	stale := []string{
+		`Environment="STORAGE_URL=`,
+		`shared-db`,
+		`/data/temp_data.db`,
+		`incus file push bin/storage ssle-storage/`,
+		`"ssle-storage"`,
+	}
+	for _, line := range stale {
+		if strings.Contains(deploy, line) {
+			t.Errorf("deploy.sh still contains single-storage deployment artifact %s", line)
+		}
+	}
+
+	// Analytics is a read-only client: it receives the membership but no private key
+	if strings.Contains(deploy, "ssle-analytics/etc/ssle/bft/analytics.key") {
+		t.Errorf("deploy.sh must not push a private key to the read-only analytics client")
+	}
+	analyticsUnit := deploy[strings.Index(deploy, "/etc/systemd/system/ssle-analytics.service"):]
+	analyticsUnit = analyticsUnit[:strings.Index(analyticsUnit, "\nEOF")]
+	if !strings.Contains(analyticsUnit, `Environment="BFT_CONFIG=/etc/ssle/bft/bft_config.json"`) ||
+		strings.Contains(analyticsUnit, "BFT_PRIVATE_KEY") || strings.Contains(analyticsUnit, "DB_PATH") {
+		t.Errorf("Analytics unit should use BFT snapshot reads without a key or a local database")
+	}
+
+	cleanup, err := os.ReadFile(filepath.Join("..", "cleanup.sh"))
+	if err != nil {
+		t.Fatalf("Failed to read cleanup.sh: %v", err)
+	}
+	if !strings.Contains(string(cleanup), `grep -E '^ssle-storage-r[0-9]+$'`) {
+		t.Errorf("cleanup.sh does not remove the ssle-storage-rN replica containers")
 	}
 }

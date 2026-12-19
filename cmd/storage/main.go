@@ -12,6 +12,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// Storage runs in one of two modes:
+//   - single-node mode (Project 1): one SQLite database behind POST /store;
+//   - BFT mode (Project 2): one replica of the PBFT replicated storage, enabled by BFT_CONFIG.
+//     See bft_mode.go and docs/design_bft.md.
+
 var (
 	db          *sql.DB
 	serviceKind = "storage"
@@ -66,13 +71,18 @@ func main() {
 		registryURL = "http://localhost:5050"
 	}
 
-	initDB()
-	defer db.Close()
-
 	regEndpoint := registryURL
 	if !strings.HasSuffix(regEndpoint, "/register") {
 		regEndpoint = strings.TrimSuffix(regEndpoint, "/") + "/register"
 	}
+
+	if os.Getenv("BFT_CONFIG") != "" {
+		runBFTMode(regEndpoint)
+		return
+	}
+
+	initDB()
+	defer db.Close()
 
 	// Register with service registry in background retry loop
 	go function.RegisterWithRetry(serviceID, serviceKind, serviceURL, regEndpoint)

@@ -22,17 +22,18 @@ This is the system developed for the second project of the SSLE course (Security
 
 - **[run.sh](run.sh)**: standalone 9-stage showcase harness orchestrating the full system on localhost with health checks, threat demonstrations, FCAPS correlation, and scalability benchmarks.
 
-- **[test_runner.sh](test_runner.sh)**: automated isolated CI regression test runner. Runs all 8 validation stages across dedicated high-range ports.
+- **[test_runner.sh](test_runner.sh)**: automated isolated CI regression test runner. Runs all 9 validation stages across dedicated high-range ports, including the BFT storage fault tolerance stage (4 local replicas).
 
 - **[build_binaries.sh](build_binaries.sh)**: build script compiling all static Go binaries into the `./bin/` directory.
 
 - **cmd**: Go source code for all system microservices, exporters, and attacker simulation tools.
   - **[cmd/registry](cmd/registry)**: Service Registry with Hierarchical FQSN, locality-aware discovery, and rapid incident localization.
   - **[cmd/ingestion](cmd/ingestion)**: IoT data ingestion gateway with rate limiting, input bounds checking, Shellshock header filtering, and HMAC-SHA256 signature verification.
-  - **[cmd/storage](cmd/storage)**: SQLite persistent storage service for telemetry data.
+  - **[cmd/storage](cmd/storage)**: SQLite persistent storage service for telemetry data. With `BFT_CONFIG` set it runs as one replica of the Byzantine fault tolerant storage, with its own database.
   - **[cmd/analytics](cmd/analytics)**: analytics worker calculating aggregate temperature statistics.
   - **[cmd/temperature](cmd/temperature)**: simulated IoT edge temperature sensor emitting HMAC-signed readings.
-  - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering).
+  - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering, forged BFT consensus messages).
+  - **[cmd/bft_keygen](cmd/bft_keygen)**: generates the static BFT membership (`bft_config.json`) and the Ed25519 keys of the storage replicas and clients.
   - **[cmd/health_exporter](cmd/health_exporter)**: Prometheus exporter exposing service health states with physical and logical location labels.
   - **[cmd/diagnostics_exporter](cmd/diagnostics_exporter)**: Prometheus exporter tracking requests per second and CPU usage.
   - **[cmd/pushgateway_publisher](cmd/pushgateway_publisher)**: Prometheus Pushgateway publisher answering the Guide 3 challenge.
@@ -40,6 +41,7 @@ This is the system developed for the second project of the SSLE course (Security
 - **internal**: internal Go modules shared across services.
   - **[internal/models](internal/models)**: data models for telemetry payloads, service metadata, and hierarchical location (FQSN).
   - **[internal/function](internal/function)**: locality-aware service discovery algorithms and routing logic.
+  - **[internal/bft](internal/bft)**: simplified PBFT replica (signed consensus messages, view change, checkpoints, state transfer, Byzantine test modes) and the client library used by ingestion (writes) and analytics (snapshot reads).
 
 - **monitoring**: observability and SIEM configuration files.
   - **[monitoring/prometheus.yml](monitoring/prometheus.yml)**: Prometheus scrape configuration and service endpoints.
