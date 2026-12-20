@@ -233,11 +233,11 @@ done
 
 # Compile binaries if needed
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ] || [ ! -f "./bin/mtd_controller" ]; then
+if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ] || [ ! -f "./bin/mtd_controller" ] || [ ! -f "./bin/bft_bench" ] || [ ! -f "./bin/mtd_bench" ]; then
     ./build_binaries.sh >/dev/null 2>&1 || {
         log_info "Compiling binaries via go build..."
         mkdir -p ./bin
-        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen mtd_controller; do
+        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen mtd_controller bft_bench mtd_bench; do
             go build -o "./bin/$s" "./cmd/$s"
         done
     }
@@ -657,8 +657,8 @@ python3 ./scripts/fcaps_event_correlator.py \
 print_stage "9/9" "Quantitative Scalability & Bandwidth Optimization"
 
 refresh_ingestion_url
-log_info "Executing scalability benchmark suite (N=10..500) and bandwidth model..."
-bash ./scripts/run_scalability_benchmark.sh "${REGISTRY_URL}" "${INGESTION_URL}"
+log_info "Executing the scalability benchmark suite (quick mode; the full evaluation is scripts/run_evaluation.sh)..."
+RESULTS_DIR="${DEMO_DIR}/results" BIN_DIR="$(pwd)/bin" bash ./scripts/run_scalability_benchmark.sh "${REGISTRY_URL}" --quick
 
 # ------------------------------------------------------------------------------
 # Final Demonstration Summary & Live Presentation Standby

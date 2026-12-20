@@ -36,6 +36,8 @@ This is the system developed for the second project of the SSLE course (Security
   - **[cmd/temperature](cmd/temperature)**: simulated IoT edge temperature sensor emitting HMAC-signed readings. Finds the moving gateway through signed registry lookups and re-resolves it when it disappears.
   - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering, forged BFT consensus messages, MTD reconnaissance, stale-endpoint attack, rogue registry updates).
   - **[cmd/bft_keygen](cmd/bft_keygen)**: generates the static BFT membership (`bft_config.json`) and the Ed25519 keys of the storage replicas and clients.
+  - **[cmd/bft_bench](cmd/bft_bench)**: BFT storage benchmark client (closed-loop write load with throughput, latency and messages per write; effectiveness runs that classify every write and read as correct, wrong or failed; single-node storage baseline).
+  - **[cmd/mtd_bench](cmd/mtd_bench)**: MTD benchmark client (legitimate sensors with the real MTD client behavior, recording every reading; registry load generator for rotating services and resolving sensors).
   - **[cmd/health_exporter](cmd/health_exporter)**: Prometheus exporter exposing service health states with physical and logical location labels.
   - **[cmd/diagnostics_exporter](cmd/diagnostics_exporter)**: Prometheus exporter tracking requests per second and CPU usage.
   - **[cmd/pushgateway_publisher](cmd/pushgateway_publisher)**: Prometheus Pushgateway publisher answering the Guide 3 challenge.
@@ -47,6 +49,7 @@ This is the system developed for the second project of the SSLE course (Security
   - **[internal/mtd](internal/mtd)**: MTD controller (rotation procedure, proactive and reactive triggers, HTTP API, Prometheus metrics) and its local and Incus backends.
   - **[internal/bft](internal/bft)**: simplified PBFT replica (signed consensus messages, view change, checkpoints, state transfer, Byzantine test modes) and the client library used by ingestion (writes) and analytics (snapshot reads).
 
+- **results**: output of `scripts/run_evaluation.sh`: `csv/` (summary CSV files, `csv/raw/` per-operation files and controller logs) and `figures/` (PDF for the report, PNG previews).
 - **monitoring**: observability and SIEM configuration files.
   - **[monitoring/prometheus.yml](monitoring/prometheus.yml)**: Prometheus scrape configuration and service endpoints, including the BFT storage replicas, the MTD controller and the moving ingestion gateway.
   - **[monitoring/prometheus_alerts.yml](monitoring/prometheus_alerts.yml)**: Prometheus alerting rules for latency thresholds, crashes, and resource limits, the MTD reactive trigger, and the BFT storage and MTD health alerts (replica divergence, quorum loss, view change storm, endpoint not rotated in time).
@@ -60,7 +63,12 @@ This is the system developed for the second project of the SSLE course (Security
   - **[scripts/fcaps_event_correlator.py](scripts/fcaps_event_correlator.py)**: autonomous 5-stage FCAPS event correlation engine for incident detection and root-cause analysis. It also correlates the BFT storage (faulty replicas, forged messages, view changes, quorum loss) and MTD (reactive rotations, stale targets, rotation failures, rogue registry updates) incidents.
   - **[scripts/check_monitoring.py](scripts/check_monitoring.py)**: offline validation of the Prometheus, Alertmanager and Wazuh configuration (structure, routing, decoder and rule emulation on samples and on the logs of a test run).
   - **[scripts/run_ddos_benchmark.sh](scripts/run_ddos_benchmark.sh)**: automated DDoS benchmark script measuring p50/p95 latencies and throughput under attack.
-  - **[scripts/run_scalability_benchmark.sh](scripts/run_scalability_benchmark.sh)**: registry scale-up (up to 1,000 services) and WAN bandwidth optimization benchmark.
+  - **[scripts/run_scalability_benchmark.sh](scripts/run_scalability_benchmark.sh)**: registry scale-up, WAN bandwidth model, measured single-node vs BFT storage throughput, and the registry load of the moving gateway.
+  - **[scripts/run_evaluation.sh](scripts/run_evaluation.sh)**: the complete Project 2 evaluation (about 40 minutes, `--quick` for a smoke test): runs the three benchmarks below and the figures.
+  - **[scripts/run_bft_benchmark.sh](scripts/run_bft_benchmark.sh)**: BFT effectiveness (1 and 2 Byzantine replicas) and scalability (`n = 4, 7, 10`).
+  - **[scripts/run_mtd_benchmark.sh](scripts/run_mtd_benchmark.sh)**: MTD effectiveness (attack reach rate with and without MTD) and cost (legitimate readings lost or delayed, rotation time) for several rotation intervals.
+  - **[scripts/plot_results.py](scripts/plot_results.py)**: derives the staleness and rotation impact CSVs and draws every figure (PDF and PNG).
+  - **[scripts/eval_lib.sh](scripts/eval_lib.sh)**: shared helpers and isolated ports of the evaluation scripts.
   - **[scripts/set_target_limits.sh](scripts/set_target_limits.sh)**: helper to set Incus CPU and memory cgroups resource limits.
   - **[scripts/deploy_ddos_clients.sh](scripts/deploy_ddos_clients.sh)**: script to deploy botnet client containers.
   - **[scripts/deploy_mitm_topology.sh](scripts/deploy_mitm_topology.sh)**: script to set up dual-subnet route interception topology for MitM testing.

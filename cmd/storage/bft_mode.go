@@ -44,6 +44,7 @@ func envUint(key string, fallback uint64) uint64 {
 //	BFT_CHECKPOINT_INTERVAL     checkpoint every K executed requests (default 50)
 //	BFT_CLIENT_WAIT_MS          how long a client request waits for execution (default 4000)
 //	BFT_SYNC_INTERVAL_MS        catch-up polling interval (default 2000)
+//	BFT_RETRANSMIT_MS           minimum time between retransmissions of a replica's votes for one request (default 500)
 //	BFT_EVENT_LOG               optional file that also receives the BFT_EVENT lines (read by Wazuh)
 func runBFTMode(regEndpoint string) {
 	cfg, err := bft.LoadConfig(os.Getenv("BFT_CONFIG"))
@@ -87,6 +88,7 @@ func runBFTMode(regEndpoint string) {
 		CheckpointInterval: envUint("BFT_CHECKPOINT_INTERVAL", 50),
 		ClientWait:         envDuration("BFT_CLIENT_WAIT_MS", 4*time.Second),
 		SyncInterval:       envDuration("BFT_SYNC_INTERVAL_MS", 2*time.Second),
+		RetransmitInterval: envDuration("BFT_RETRANSMIT_MS", 500*time.Millisecond),
 		Byzantine:          os.Getenv("BFT_BYZANTINE_MODE"),
 		EventLog:           events,
 	})

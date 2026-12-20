@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -188,6 +189,34 @@ func (r *Replica) handleMetrics(w http.ResponseWriter, req *http.Request) {
 	}
 	r.mu.Unlock()
 
+	sent, received := r.MessageCounts()
+	for _, m := range []struct {
+		name, help string
+		counts     map[string]uint64
+	}{
+		{"bft_messages_sent_total", "Protocol messages sent to other replicas (one per recipient), by type.", sent},
+		{"bft_messages_received_total", "Protocol messages received from other replicas, by type.", received},
+	} {
+		fmt.Fprintf(&sb, "# HELP %s %s\n# TYPE %s counter\n", m.name, m.help, m.name)
+		for _, t := range MessageTypes {
+			fmt.Fprintf(&sb, "%s{%s,type=\"%s\"} %d\n", m.name, lbl, t, m.counts[t])
+		}
+	}
+
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	w.Write([]byte(sb.String()))
+}
+
+// NewPeerTransport returns the HTTP transport of replicas and clients. Every replica sends
+// each protocol message to every other replica in its own goroutine, so bursts of concurrent
+// requests go to the same few hosts. The default transport keeps only 2 idle connections per
+// host, so the other connections of a burst were closed after one request and opened again
+// for the next: a larger idle pool halved the sockets left in TIME_WAIT during the benchmark
+// (scripts/run_bft_benchmark.sh).
+func NewPeerTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 512
+	t.MaxIdleConnsPerHost = 64
+	t.IdleConnTimeout = 90 * time.Second
+	return t
 }

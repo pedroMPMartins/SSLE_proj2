@@ -1,0 +1,5 @@
+services_registered_in_step,registrations_ok,registration_rate_ops,lookup_p50_ms,lookup_p95_ms
+10,0,346.43,0.35,0.421
+50,0,2767.14,0.345,0.392
+200,0,2647.4,0.335,0.404
+500,0,2612.45,0.348,0.375

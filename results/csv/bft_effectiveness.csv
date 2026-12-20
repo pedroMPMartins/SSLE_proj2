@@ -1,0 +1,9 @@
+scenario,byzantine,faulty,n,f,within_threshold,writes_correct,writes_wrong,writes_failed,writes_skipped,reads_correct,reads_wrong,reads_failed,reads_skipped,stalled_after_write,first_wrong_at
+"no_fault","none",0,4,1,"yes",300,0,0,0,30,0,0,0,-1,-1
+"1_tamper","r2=tamper",1,4,1,"yes",300,0,0,0,30,0,0,0,-1,-1
+"1_silent_primary","r1=silent",1,4,1,"yes",300,0,0,0,30,0,0,0,-1,-1
+"1_equivocate_primary","r1=equivocate",1,4,1,"yes",300,0,0,0,30,0,0,0,-1,-1
+"1_forge","r4=forge",1,4,1,"yes",300,0,0,0,30,0,0,0,-1,-1
+"2_tamper","r2=tamper r3=tamper",2,4,1,"no",44,56,5,195,7,3,0,20,100,1
+"1_tamper_1_silent","r2=tamper r4=silent",2,4,1,"no",100,0,5,195,10,0,0,20,100,-1
+"2_silent","r3=silent r4=silent",2,4,1,"no",0,0,5,295,0,0,0,30,0,-1

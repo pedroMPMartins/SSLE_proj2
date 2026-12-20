@@ -49,6 +49,7 @@ type Options struct {
 	CheckpointInterval uint64        // K: checkpoint every K executed requests (default 50)
 	ClientWait         time.Duration // how long a client request waits for execution (default 4s)
 	SyncInterval       time.Duration // how often to look for newer views and checkpoints (default 2s)
+	RetransmitInterval time.Duration // minimum time between two transmissions of this replica's votes for one entry (default 500ms)
 	Byzantine          string        // one of the Byzantine* modes
 	Logger             *log.Logger
 	EventLog           *EventLog // optional BFT_EVENT file for the SIEM (nil: process log only)
@@ -72,6 +73,7 @@ type entry struct {
 	reported   map[uint64]bool
 	prepared   bool
 	committed  bool
+	lastSent   time.Time // last (re)transmission of this replica's own votes for the entry
 }
 
 func msgKey(view uint64, replica string) string {
@@ -86,6 +88,7 @@ func (e *entry) reset(view uint64) {
 	e.digest = ""
 	e.prepared = false
 	e.committed = false
+	e.lastSent = time.Time{}
 	for k, m := range e.prepares {
 		if m.View < view {
 			delete(e.prepares, k)
@@ -136,6 +139,8 @@ type Replica struct {
 	stateTransfersTotal uint64
 	repairsTotal        uint64
 	rejected            map[string]uint64
+	sentMsgs            msgCounter
+	recvMsgs            msgCounter
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -170,11 +175,14 @@ func NewReplica(opts Options) (*Replica, error) {
 	if opts.SyncInterval <= 0 {
 		opts.SyncInterval = 2 * time.Second
 	}
+	if opts.RetransmitInterval <= 0 {
+		opts.RetransmitInterval = 500 * time.Millisecond
+	}
 	if opts.Logger == nil {
 		opts.Logger = log.Default()
 	}
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{Timeout: 2 * time.Second}
+		opts.HTTPClient = &http.Client{Timeout: 2 * time.Second, Transport: NewPeerTransport()}
 	}
 	if opts.DBPath == "" {
 		opts.DBPath = "replica_" + opts.ID + ".db"
@@ -312,6 +320,7 @@ func (r *Replica) post(url string, body []byte) {
 
 func (r *Replica) sendRaw(id string, m *Message) {
 	body := mustMarshal(m)
+	r.sentMsgs.add(m.Type, 1)
 	go r.post(r.cfg.ReplicaURL(id)+"/bft/message", body)
 }
 
@@ -331,6 +340,7 @@ func (r *Replica) broadcast(m *Message) {
 		if rep.ID == r.id {
 			continue
 		}
+		r.sentMsgs.add(m.Type, 1)
 		go r.post(r.cfg.ReplicaURL(rep.ID)+"/bft/message", body)
 	}
 }
@@ -446,8 +456,8 @@ func (r *Replica) proposeLocked(req *Request, d string) {
 		return
 	}
 	if e := r.assignedLocked(d); e != nil {
-		if !e.committed {
-			r.broadcast(e.prePrepare) // retransmission
+		if !e.committed && r.retransmitDueLocked(e) {
+			r.broadcast(e.prePrepare) // retransmission for a retried request
 		}
 		return
 	}
@@ -470,6 +480,7 @@ func (r *Replica) proposeLocked(req *Request, d string) {
 	e.prePrepare, e.request, e.digest = pp, req, d
 	r.recordHeaderLocked(e, pp.View, pp.Digest, pp.Sig)
 
+	e.lastSent = time.Now()
 	if r.opts.Byzantine == ByzantineEquivocate {
 		r.equivocateLocked(pp)
 	} else {
@@ -506,6 +517,7 @@ func (r *Replica) Receive(m *Message) error {
 	default:
 		return ErrMalformed
 	}
+	r.recvMsgs.add(m.Type, 1)
 	key, ok := r.cfg.ReplicaKey(m.ReplicaID)
 	if !ok || m.ReplicaID == r.id {
 		r.mu.Lock()
@@ -647,13 +659,33 @@ func (r *Replica) acceptPrePrepareLocked(m *Message) {
 		p := &Message{Type: MsgPrepare, View: m.View, Seq: m.Seq, Digest: m.Digest, ReplicaID: r.id, PrimarySig: m.Sig}
 		p.Sign(r.priv)
 		e.prepares[msgKey(p.View, r.id)] = p
+		e.lastSent = time.Now()
 		r.broadcast(p)
 	}
 	r.checkPreparedLocked(e)
 }
 
+// retransmitDueLocked reports whether this replica may send its votes for e again, and if so
+// records the transmission. The client sends every request to all n replicas and each backup
+// forwards it to the primary, so near-simultaneous copies of one request reach the primary
+// (and duplicate PRE-PREPAREs reach the backups). Retransmitting on each copy multiplied the
+// normal-case cost of 2n(n - 1) messages per request (3x at n = 4, 4.8x at n = 7, measured by
+// scripts/run_bft_benchmark.sh); a retry that arrives later than RetransmitInterval, after a
+// real message loss, is still answered.
+func (r *Replica) retransmitDueLocked(e *entry) bool {
+	now := time.Now()
+	if !e.lastSent.IsZero() && now.Sub(e.lastSent) < r.opts.RetransmitInterval {
+		return false
+	}
+	e.lastSent = now
+	return true
+}
+
 // retransmitLocked resends this replica's votes for an entry (used when a request is retried).
 func (r *Replica) retransmitLocked(e *entry) {
+	if !r.retransmitDueLocked(e) {
+		return
+	}
 	if r.id == r.cfg.Primary(e.view) {
 		r.broadcast(e.prePrepare)
 	} else if p, ok := e.prepares[msgKey(e.view, r.id)]; ok {
@@ -739,6 +771,7 @@ func (r *Replica) checkPreparedLocked(e *entry) {
 		c := &Message{Type: MsgCommit, View: e.view, Seq: e.seq, Digest: e.digest, ReplicaID: r.id}
 		c.Sign(r.priv)
 		e.commits[msgKey(c.View, r.id)] = c
+		e.lastSent = time.Now()
 		r.broadcast(c)
 	}
 	r.checkCommittedLocked(e)

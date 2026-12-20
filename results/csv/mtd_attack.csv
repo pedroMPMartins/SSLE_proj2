@@ -1,0 +1,16 @@
+interval_s,attacker,rescan_s,duration_s,requests,answered,conn_errors,reach_rate,seconds_reaching,seconds_total,target_lost_at_s,result
+0,one_shot,0,120,4608,4608,0,1.0,120,120,,target_kept
+0,rescan_15s,15,120,4602,4602,0,1.0,120,120,,target_kept
+0,rescan_60s,60,120,4607,4607,0,1.0,120,120,,target_kept
+10,one_shot,0,120,4651,702,3949,0.1509,19,120,19,target_lost
+10,rescan_15s,15,120,4629,2661,1968,0.5749,73,120,19,target_lost
+10,rescan_60s,60,120,4641,1448,3193,0.312,39,120,19,target_lost
+30,one_shot,0,120,4639,1822,2817,0.3928,48,120,48,target_lost
+30,rescan_15s,15,120,4608,4109,499,0.8917,108,120,48,target_lost
+30,rescan_60s,60,120,4638,2160,2478,0.4657,57,120,48,target_lost
+60,one_shot,0,180,6957,3070,3887,0.4413,80,180,80,target_lost
+60,rescan_15s,15,180,6909,6331,578,0.9163,168,180,80,target_lost
+60,rescan_60s,60,180,6950,3576,3374,0.5145,94,180,80,target_lost
+120,one_shot,0,360,13942,3532,10410,0.2533,93,360,93,target_lost
+120,rescan_15s,15,360,13813,13678,135,0.9902,359,360,194,target_lost
+120,rescan_60s,60,360,13871,9809,4062,0.7072,258,360,93,target_lost

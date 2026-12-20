@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"log"
 	"math"
 	"math/rand"
@@ -51,37 +49,6 @@ func envDuration(key string, fallback time.Duration, unit time.Duration) time.Du
 	return fallback
 }
 
-// postReading sends one signed reading to endpoint and returns the HTTP status code.
-func postReading(endpoint string, jsonBody []byte) (int, error) {
-	req, err := http.NewRequest(http.MethodPost, strings.TrimSuffix(endpoint, "/")+"/ingest", bytes.NewBuffer(jsonBody))
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	// Cryptographic HMAC message signing (MitM prevention), fresh timestamp per attempt
-	if hmacSecretKey != "" {
-		tsStr, sigHex := function.SignPayload([]byte(hmacSecretKey), time.Now(), jsonBody)
-		req.Header.Set("X-Signature-Timestamp", tsStr)
-		req.Header.Set("X-Signature", sigHex)
-	}
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
-	return resp.StatusCode, nil
-}
-
-// endpointGone reports whether a send failed because the endpoint moved: a transport error
-// (connection refused or reset, timeout) or a gateway-level 502/503. Other errors, such as a
-// 504 from the BFT storage, are not retried elsewhere: the reading may still commit.
-func endpointGone(code int, err error) bool {
-	return err != nil || code == http.StatusBadGateway || code == http.StatusServiceUnavailable
-}
-
 func sendTemp() {
 	for {
 		targetIngestURL, err := resolver.URL()
@@ -107,21 +74,18 @@ func sendTemp() {
 			continue
 		}
 
-		code, err := postReading(targetIngestURL, jsonBody)
-		if endpointGone(code, err) && ingestURL == "" {
-			// The endpoint may have rotated: resolve it again and retry once immediately.
-			log.Printf("Send to %s failed (status %d, error %v): re-resolving ingestion endpoint and retrying once\n", targetIngestURL, code, err)
-			resolver.Invalidate()
-			if newURL, rerr := resolver.URL(); rerr == nil {
-				stateMu.Lock()
-				retries++
-				stateMu.Unlock()
-				targetIngestURL = newURL
-				code, err = postReading(targetIngestURL, jsonBody)
-			} else {
-				err = rerr
-			}
+		// MTD client behavior shared with cmd/mtd_bench: if the endpoint has moved, re-resolve
+		// it through the registry and retry once immediately.
+		out := function.SendReading(resolver, httpClient, []byte(hmacSecretKey), targetIngestURL, jsonBody)
+		if function.EndpointGone(out.FirstCode, out.FirstErr) && resolver.Pinned == "" {
+			log.Printf("Send to %s failed (status %d, error %v): re-resolving ingestion endpoint and retrying once\n", out.FirstEndpoint, out.FirstCode, out.FirstErr)
 		}
+		if out.Retried {
+			stateMu.Lock()
+			retries++
+			stateMu.Unlock()
+		}
+		targetIngestURL, code, err := out.Endpoint, out.Code, out.Err
 
 		stateMu.Lock()
 		if err == nil {

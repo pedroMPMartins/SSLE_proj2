@@ -88,13 +88,19 @@
 
 ## 5. Evaluation (effectiveness and scalability)
 
-- [ ] BFT effectiveness: demonstrate correct results with 1 Byzantine replica, and show the failure or safety limit with 2.
-- [ ] BFT scalability: measure throughput and latency for `n = 4, 7, 10` (`f = 1, 2, 3`). Discuss the O(n^2) message cost and add a benchmark script under `scripts/`.
-- [ ] MTD effectiveness: measure the attack success rate with and without MTD, and how stale reconnaissance becomes over time.
-- [ ] MTD cost: measure legitimate requests lost or delayed during a rotation, rotation time, and the cost of different rotation frequencies.
-- [ ] MTD scalability: measure registry load as the number of rotating services and clients grows (reuse `run_scalability_benchmark.sh`).
-- [ ] Export the results to CSV and figures for the report.
-
+- [x] BFT effectiveness: demonstrate correct results with 1 Byzantine replica, and show the failure or safety limit with 2.
+  - `scripts/run_bft_benchmark.sh`: every 1-fault scenario (tamper, silent primary, equivocating primary, forger) gives 300/300 correct writes. With 2 tamper replicas the client accepts 59 wrong results, then the replica set stalls after 100 writes. With 1 tamper and 1 silent it stalls after 100 writes, at the end of the log window. With 2 silent replicas nothing commits.
+- [x] BFT scalability: measure throughput and latency for `n = 4, 7, 10` (`f = 1, 2, 3`). Discuss the O(n^2) message cost and add a benchmark script under `scripts/`.
+  - Measured messages per write: 24.2 / 84.8 / 181.5 at 1 client (model 2n(n-1) = 24 / 84 / 180). Retransmissions are now throttled (`BFT_RETRANSMIT_MS`); before the throttle it was 3 to 5 times the model.
+  - Databases are on tmpfs, plus one disk-backed point at n = 4. On the shared disk, throughput fell from about 110 to 27 writes/s.
+- [x] MTD effectiveness: measure the attack success rate with and without MTD, and how stale reconnaissance becomes over time.
+  - `scripts/run_mtd_benchmark.sh`: reach rate 100% when static. At T = 10 s: 15% (scan once), 31% (re-scan every 60 s), 57% (re-scan every 15 s). Staleness curves are derived from the rotation logs.
+- [x] MTD cost: measure legitimate requests lost or delayed during a rotation, rotation time, and the cost of different rotation frequencies.
+  - 0 sensor readings lost at any T; p95 latency flat at about 19 ms around rotations; rotation time about 110 ms.
+- [x] MTD scalability: measure registry load as the number of rotating services and clients grows (reuse `run_scalability_benchmark.sh`).
+  - C = 10 to 5000 sensors, S = 1 to 50 services. Load follows C / TTL + 2S / T, and lookup p99 stays under 4 ms. Section 3 (the hard-coded table) was replaced by single vs BFT measurements; the single node fails most concurrent writes with SQLITE_BUSY.
+- [x] Export the results to CSV and figures for the report.
+  - `scripts/run_evaluation.sh` (about 37 min) writes `results/csv/` and `results/figures/` (12 figures, PDF and PNG) through `scripts/plot_results.py`. `test_runner.sh` step 10.2 runs it with `--quick`.
 
 ## 6. Report (LaTeX, 50%)
 

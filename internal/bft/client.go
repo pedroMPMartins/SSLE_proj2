@@ -44,7 +44,7 @@ func NewClient(cfg *Config, id string, priv ed25519.PrivateKey) (*Client, error)
 		cfg:     cfg,
 		id:      id,
 		priv:    priv,
-		http:    &http.Client{Timeout: 10 * time.Second},
+		http:    &http.Client{Timeout: 10 * time.Second, Transport: NewPeerTransport()},
 		Timeout: 4500 * time.Millisecond,
 	}
 	// Sequence numbers start from the clock so they keep increasing across restarts.

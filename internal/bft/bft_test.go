@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -654,5 +655,121 @@ func TestReplicaEventsReachEventLog(t *testing.T) {
 	}
 	if strings.Contains(events, "replica=r1 ") || strings.Contains(events, "replica=r3 ") {
 		t.Errorf("Replicas that never saw the forged message reported it:\n%s", events)
+	}
+}
+
+// TestMessageCountersMeasureQuadraticCost checks the protocol message counters: in the normal
+// case each committed request costs one PRE-PREPARE from the primary to the n - 1 backups, one
+// PREPARE from each backup to the n - 1 others and one COMMIT from every replica to the n - 1
+// others, i.e. 2n(n - 1) messages, and every message sent is counted as received by its peer.
+// The copies of a request that every replica receives (client to all, backups forward to the
+// primary) must not trigger extra retransmissions beyond that cost.
+func TestMessageCountersMeasureQuadraticCost(t *testing.T) {
+	for _, n := range []int{4, 7} {
+		t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
+			c := newTestCluster(t, n, nil)
+			const writes = 4 // below the checkpoint interval (5): no CHECKPOINT messages yet
+			for i := 0; i < writes; i++ {
+				c.mustStore(20.0 + float64(i))
+			}
+			waitFor(t, 5*time.Second, "all replicas to execute the writes", func() bool {
+				for i := range c.replicas {
+					if c.lastExecuted(i) != writes {
+						return false
+					}
+				}
+				return true
+			})
+
+			total := func() (sent, received map[string]uint64) {
+				sent, received = map[string]uint64{}, map[string]uint64{}
+				for _, r := range c.replicas {
+					s, rc := r.MessageCounts()
+					for _, typ := range MessageTypes {
+						sent[typ] += s[typ]
+						received[typ] += rc[typ]
+					}
+				}
+				return sent, received
+			}
+			// Deliveries are asynchronous: wait until every message sent has been received.
+			waitFor(t, 3*time.Second, "every sent message to be received", func() bool {
+				s, rc := total()
+				for _, typ := range MessageTypes {
+					if s[typ] != rc[typ] {
+						return false
+					}
+				}
+				return true
+			})
+			sent, _ := total()
+
+			nn := uint64(n)
+			want := map[string]uint64{
+				MsgPrePrepare: writes * (nn - 1),
+				MsgPrepare:    writes * (nn - 1) * (nn - 1),
+				MsgCommit:     writes * nn * (nn - 1),
+			}
+			for typ, min := range want {
+				// Retransmissions can only add messages, never remove them.
+				if sent[typ] < min {
+					t.Errorf("%s messages sent = %d, want at least %d", typ, sent[typ], min)
+				}
+			}
+			model := writes * 2 * nn * (nn - 1)
+			if got := sent[MsgPrePrepare] + sent[MsgPrepare] + sent[MsgCommit]; got < model || got > model*5/4 {
+				t.Errorf("Normal-case messages = %d, want %d (2n(n-1) per request, at most 25%% retransmissions)", got, model)
+			}
+			for _, typ := range []string{MsgViewChange, MsgNewView, MsgCheckpoint} {
+				if sent[typ] != 0 {
+					t.Errorf("Unexpected %s messages in the normal case: %d", typ, sent[typ])
+				}
+			}
+			// Only the primary of view 0 (r1) sends PRE-PREPAREs.
+			for i, r := range c.replicas[1:] {
+				if s, _ := r.MessageCounts(); s[MsgPrePrepare] != 0 {
+					t.Errorf("Backup r%d sent %d PRE-PREPAREs", i+2, s[MsgPrePrepare])
+				}
+			}
+
+			// The counters are exported on /metrics, one line per type.
+			resp, err := http.Get(c.servers[0].URL + "/metrics")
+			if err != nil {
+				t.Fatalf("GET /metrics failed: %v", err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			s0, _ := c.replicas[0].MessageCounts()
+			for _, line := range []string{
+				fmt.Sprintf(`bft_messages_sent_total{replica="r1",fqsn="%s",type="PRE-PREPARE"} %d`, c.replicas[0].opts.FQSN, s0[MsgPrePrepare]),
+				fmt.Sprintf(`bft_messages_received_total{replica="r1",fqsn="%s",type="NEW-VIEW"} 0`, c.replicas[0].opts.FQSN),
+			} {
+				if !strings.Contains(string(body), line+"\n") {
+					t.Errorf("/metrics is missing %q", line)
+				}
+			}
+		})
+	}
+}
+
+// TestRetransmissionsAreThrottled checks that a replica resends its votes for an entry only
+// once RetransmitInterval has passed since it last sent them: near-simultaneous copies of a
+// request are absorbed, a client retry after a real message loss is still answered.
+func TestRetransmissionsAreThrottled(t *testing.T) {
+	r := &Replica{opts: Options{RetransmitInterval: 50 * time.Millisecond}}
+	e := &entry{}
+	if !r.retransmitDueLocked(e) {
+		t.Fatalf("An entry never sent must be transmittable")
+	}
+	if r.retransmitDueLocked(e) {
+		t.Errorf("A copy arriving right after a transmission must not trigger a retransmission")
+	}
+	time.Sleep(60 * time.Millisecond)
+	if !r.retransmitDueLocked(e) {
+		t.Errorf("A retry after RetransmitInterval must trigger a retransmission")
+	}
+	e.reset(1)
+	if !r.retransmitDueLocked(e) {
+		t.Errorf("A new view must allow the entry's votes to be sent again")
 	}
 }

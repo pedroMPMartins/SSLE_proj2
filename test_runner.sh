@@ -10,7 +10,8 @@
 #    - The test runner provisions its own isolated infrastructure, using separate
 #      ports (15050, 15001, 15003, 15000, 15021-15024 for the BFT storage replicas,
 #      17070 and 25000-25999 for the MTD controller and its moving gateway, 15055, 17071 and
-#      26000-26999 for the hardened MTD gateway of step 8.7, 18000-18001 vs dev 5050, 5001,
+#      26000-26999 for the hardened MTD gateway of step 8.7, 16xxx and 27000-27999 for the
+#      evaluation smoke test of step 10.2 (scripts/eval_lib.sh), 18000-18001 vs dev 5050, 5001,
 #      5003, 5011-5014, etc.),
 #      separate temporary database files, and dedicated temporary directories,
 #      ensuring zero disruption to active development or Incus environments.
@@ -283,6 +284,8 @@ SERVICES_TO_BUILD=(
     "pushgateway_publisher:./cmd/pushgateway_publisher"
     "bft_keygen:./cmd/bft_keygen"
     "mtd_controller:./cmd/mtd_controller"
+    "bft_bench:./cmd/bft_bench"
+    "mtd_bench:./cmd/mtd_bench"
 )
 
 BUILD_FAIL=false
@@ -1961,7 +1964,7 @@ fi
 # ------------------------------------------------------------------------------
 print_header "Step 10: Quantitative Scalability & Resource Optimization"
 
-log_info "Executing Go Algorithmic Micro-Benchmarks (Registry & HMAC)..."
+log_info "10.1 Executing Go Algorithmic Micro-Benchmarks (Registry & HMAC)..."
 if go test -bench=Benchmark ./tests/... -benchmem -run=^$; then
     log_success "Go Micro-Benchmarks completed: O(1) Registry lookups (~15ns/op) and HMAC verification (~1.7µs/op) verified."
 else
@@ -1970,22 +1973,76 @@ else
     FAILED_STEPS+=("Go Algorithmic Micro-Benchmarks")
 fi
 
-refresh_test_ingestion_url
-log_info "Executing Multi-Tier Scalability & Bandwidth Optimization Benchmark Suite..."
-SCALE_OUT="${TEST_TMP_DIR}/scalability_bench.log"
-if bash scripts/run_scalability_benchmark.sh "${TEST_REGISTRY_URL}" "${TEST_INGESTION_URL}" | tee "$SCALE_OUT"; then
-    if grep -q "Quantitative Bandwidth Optimization Modeling" "$SCALE_OUT" && \
-       grep -q "Analyzing Ingestion Gateway & Storage Scalability Limits" "$SCALE_OUT"; then
-        log_success "Scalability Benchmark: Verified Registry scale-up (N=10..500) and 99.99% Bandwidth Optimization."
-    else
-        log_error "Scalability Benchmark output missing expected evaluation metrics!"
-        OVERALL_SUCCESS=false
-        FAILED_STEPS+=("Scalability Benchmark Suite")
-    fi
+# 10.2 Evaluation smoke test: every benchmark of TODO section 5 in quick mode (tiny parameters,
+#      own isolated processes on ports 16xxx and 27xxx), into the test workspace so that the
+#      results/ of a full run (scripts/run_evaluation.sh) are never overwritten.
+log_info "10.2 Running the evaluation suite in quick mode (BFT, MTD, scalability, figures)..."
+EVAL_RESULTS="${TEST_TMP_DIR}/eval_results"
+EVAL_OUT="${TEST_TMP_DIR}/evaluation.log"
+EVAL_PASS=true
+if RESULTS_DIR="$EVAL_RESULTS" BIN_DIR="$TEST_BIN_DIR" bash scripts/run_evaluation.sh --quick > "$EVAL_OUT" 2>&1; then
+    log_success "Evaluation suite completed in quick mode ($(grep -o 'finished in [0-9]* s' "$EVAL_OUT"))."
 else
-    log_error "Failed to execute Scalability Benchmark Suite!"
+    log_error "Evaluation suite failed! Last lines of ${EVAL_OUT}:"
+    tail -20 "$EVAL_OUT"
+    EVAL_PASS=false
+fi
+grep -E '\[(SUCCESS|ERROR)\]   [0-9a-z_]+: ' "$EVAL_OUT" | sed 's/^/    /' || true
+grep -A6 '>>> \[3/4\]' "$EVAL_OUT" | sed 's/^/    /' || true
+
+# Every CSV has its header and at least one data row
+declare -A EVAL_HEADERS=(
+    [bft_effectiveness]="scenario,byzantine,faulty,n,f,within_threshold,writes_correct"
+    [bft_scalability]="n,f,concurrency,rep,requests,committed,failed,throughput_rps"
+    [mtd_runs]="interval_s,jitter_s,duration_s,rotations,rotation_ms_mean"
+    [mtd_attack]="interval_s,attacker,rescan_s,duration_s,requests,answered,conn_errors,reach_rate"
+    [mtd_staleness]="interval_s,age_s,p_still_reachable"
+    [mtd_rotation_impact]="interval_s,seconds_since_rotation,readings"
+    [registry_scaleup]="services_registered_in_step,registrations_ok"
+    [storage_baseline]="backend,n,concurrency,requests,committed,failed,throughput_rps"
+    [mtd_registry_load]="clients,services,ttl_s,rotation_interval_s,offered_lookup_rps"
+)
+for name in "${!EVAL_HEADERS[@]}"; do
+    f="${EVAL_RESULTS}/csv/${name}.csv"
+    if [ -f "$f" ] && head -1 "$f" | grep -q "^${EVAL_HEADERS[$name]}" && [ "$(wc -l < "$f")" -ge 2 ]; then
+        :
+    else
+        log_error "Evaluation CSV ${name}.csv is missing, has the wrong columns or no data!"
+        EVAL_PASS=false
+    fi
+done
+# Sanity of the measurements themselves
+if [ -f "${EVAL_RESULTS}/csv/bft_effectiveness.csv" ]; then
+    WRONG_WITHIN_F=$(awk -F, 'NR > 1 && $6 == "\"yes\"" {w += $8} END {print w + 0}' "${EVAL_RESULTS}/csv/bft_effectiveness.csv")
+    WRONG_2_TAMPER=$(awk -F, 'NR > 1 && $1 == "\"2_tamper\"" {print $8 + 0}' "${EVAL_RESULTS}/csv/bft_effectiveness.csv")
+    if [ "$WRONG_WITHIN_F" -eq 0 ] && [ "${WRONG_2_TAMPER:-0}" -gt 0 ]; then
+        log_success "Evaluation: no wrong result with at most f = 1 Byzantine replica; ${WRONG_2_TAMPER} wrong writes accepted with 2 colluding tamper replicas (> f)."
+    else
+        log_error "Evaluation: unexpected BFT outcomes (wrong results within f: ${WRONG_WITHIN_F}, with 2 tamper: ${WRONG_2_TAMPER:-none})!"
+        EVAL_PASS=false
+    fi
+fi
+if [ -f "${EVAL_RESULTS}/csv/bft_scalability.csv" ]; then
+    MSG_CHECK=$(awk -F, 'NR > 1 {gsub(/"/, ""); r = $13 / $14; if (r < 1 || r > 1.25) bad++} END {print bad + 0}' "${EVAL_RESULTS}/csv/bft_scalability.csv")
+    if [ "$MSG_CHECK" -eq 0 ]; then
+        log_success "Evaluation: measured protocol messages per write match the model 2n(n - 1) (within 25%, checkpoints included)."
+    else
+        log_error "Evaluation: messages per write differ from 2n(n - 1) in ${MSG_CHECK} run(s)!"
+        EVAL_PASS=false
+    fi
+fi
+for fig in bft_effectiveness bft_effectiveness_timeline bft_scalability bft_messages bft_latency_cdf storage_baseline \
+           mtd_attack_reach mtd_staleness mtd_one_shot_timeline mtd_cost mtd_rotation_impact mtd_registry_load; do
+    if [ ! -s "${EVAL_RESULTS}/figures/${fig}.pdf" ] || [ ! -s "${EVAL_RESULTS}/figures/${fig}.png" ]; then
+        log_error "Evaluation figure ${fig} (PDF and PNG) was not produced!"
+        EVAL_PASS=false
+    fi
+done
+if [ "$EVAL_PASS" = true ]; then
+    log_success "Evaluation: all 9 CSV files and 12 figures produced (run scripts/run_evaluation.sh for the full measurements)."
+else
     OVERALL_SUCCESS=false
-    FAILED_STEPS+=("Scalability Benchmark Suite")
+    FAILED_STEPS+=("Evaluation Suite (quick mode)")
 fi
 
 # ------------------------------------------------------------------------------
