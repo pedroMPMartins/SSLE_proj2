@@ -15,13 +15,13 @@ This is the system developed for the second project of the SSLE course (Security
 
 - **[readme.md](readme.md)**: this document.
 
-- **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**: step-by-step presentation runbook and checklist for the in-class live evaluation.
+- **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**: Project 2 demo runbook: how to run and read `run.sh`, what each scene proves, known quirks, and how to show Prometheus and Wazuh on the Incus deployment.
 
 - **[deploy.sh](deploy.sh)**: master Incus orchestrator deploying all 7 microservices, Prometheus monitoring, and Wazuh SIEM into Linux containers.
 
 - **[cleanup.sh](cleanup.sh)**: master Incus teardown script that cleanly stops and removes all containers and shared host volumes.
 
-- **[run.sh](run.sh)**: standalone 9-stage showcase harness orchestrating the full system on localhost with health checks, threat demonstrations, FCAPS correlation, and scalability benchmarks.
+- **[run.sh](run.sh)**: the demo: starts the full system on localhost and runs every scenario end to end (BFT faults, MTD rotation, attacks and decoys, Project 1 defenses on the moving gateway, Prometheus, Wazuh alerts of the run, FCAPS). Each command is shown as run with its unmodified output, and the summary is computed from the checks.
 
 - **[test_runner.sh](test_runner.sh)**: automated isolated CI regression test runner. Runs all 9 validation stages across dedicated high-range ports, including the BFT storage fault tolerance stage (4 local replicas).
 
@@ -64,7 +64,8 @@ This is the system developed for the second project of the SSLE course (Security
 - **scripts**: automated attack, benchmark, and fault management scripts.
   - **[scripts/demonstrate_three_threats.sh](scripts/demonstrate_three_threats.sh)**: unified script demonstrating all three syllabus threats (Shellshock, DDoS, and MitM).
   - **[scripts/fcaps_event_correlator.py](scripts/fcaps_event_correlator.py)**: autonomous 5-stage FCAPS event correlation engine for incident detection and root-cause analysis. It also correlates the BFT storage (faulty replicas, forged messages, view changes, quorum loss) and MTD (reactive rotations, stale targets, rotation failures, rogue registry updates) incidents, and links the hits on retired endpoints to the source's earlier reconnaissance (stale reconnaissance: how long after a retirement it is still used).
-  - **[scripts/check_monitoring.py](scripts/check_monitoring.py)**: offline validation of the Prometheus, Alertmanager and Wazuh configuration (structure, routing, decoder and rule emulation on samples and on the logs of a test run).
+  - **[scripts/check_monitoring.py](scripts/check_monitoring.py)**: offline validation of the Prometheus, Alertmanager and Wazuh configuration (structure, routing, decoder and rule emulation on samples and on the logs of a test run). With `--alerts-only` it prints the alerts the rules raise on given logs (used by `run.sh`).
+  - **[scripts/demo_client.py](scripts/demo_client.py)**: minimal client used by the demo: signed registry lookups and signed, tampered, replayed or unsigned readings, printing the server's answer as `HTTP <code> <body>`.
   - **[scripts/run_ddos_benchmark.sh](scripts/run_ddos_benchmark.sh)**: automated DDoS benchmark script measuring p50/p95 latencies and throughput under attack.
   - **[scripts/run_scalability_benchmark.sh](scripts/run_scalability_benchmark.sh)**: registry scale-up, WAN bandwidth model, measured single-node vs BFT storage throughput, and the registry load of the moving gateway.
   - **[scripts/run_evaluation.sh](scripts/run_evaluation.sh)**: the complete Project 2 evaluation (about 45 minutes, `--quick` for a smoke test): runs the BFT, MTD, scalability and build diversification benchmarks and the figures.

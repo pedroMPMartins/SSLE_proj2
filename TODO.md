@@ -120,8 +120,11 @@
 
 ## 7. Demo video (50% together with the repository)
 
-- [ ] Write a demo runbook for Project 2 (update `DEMO_RUNBOOK.md`).
-- [ ] Add a demo script (e.g. `scripts/demonstrate_tolerance.sh`) that runs each scenario end to end.
+- [x] Write a demo runbook for Project 2 (update `DEMO_RUNBOOK.md`).
+  - Rewritten for Project 2: how to run and read `run.sh`, scene by scene evidence, known quirks, the Incus dashboards, troubleshooting.
+- [x] Add a demo script that runs each scenario end to end.
+  - `run.sh` (local): Part 0 the system, Part A BFT (forged messages, backup crash, primary crash then equivocating primary, tampering replica, f + 1 limit), Part B MTD (registry hardening, rotation under traffic, decoys, reconnaissance, stale attack, reactive triggers, diversification, audit trail), Part C Project 1 defenses on the moving gateway, Part D monitoring (Prometheus, Wazuh alerts of the run via `check_monitoring.py --alerts-only`, FCAPS, decoy lifetime). Every command is shown as run, its output is unmodified, and the summary is computed from the checks. Requests go through `scripts/demo_client.py`.
+- [ ] Add `run_on_deploy.sh`: the same scenarios as `run.sh`, run against the Incus deployment from `deploy.sh` (real Wazuh alerts and active responses including firewall-drop, Prometheus and Alertmanager triggering rotations, Ubuntu/Debian pool members), with the same output conventions.
 - [ ] For each fault, the video must explain: the threat, why it is relevant, how it can be exploited, what the mechanism is, why it works, and a practical validation.
 - [ ] Record and edit the video. Show the Prometheus and Wazuh dashboards reacting (integration bonus).
 

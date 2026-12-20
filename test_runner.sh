@@ -1853,6 +1853,38 @@ if [ -n "$HARD_URL" ]; then
             HARD_PASS=false
         fi
     done
+    # The demo client used by run.sh (scripts/demo_client.py) must produce the same requests:
+    # signed lookups like the sensors, and signed, tampered, replayed or unsigned readings
+    sleep 1.5 # let the gateway's token bucket refill
+    DEMO_CLIENT="python3 scripts/demo_client.py --key ${HMAC_SECRET}"
+    DEMO_LOOKUP=$($DEMO_CLIENT lookup "$HARD_REGISTRY_URL" /services/ingestion 2>&1)
+    DEMO_UNSIGNED_LOOKUP=$($DEMO_CLIENT lookup "$HARD_REGISTRY_URL" /services/ingestion --unsigned 2>&1)
+    if echo "$DEMO_LOOKUP" | sed -n 's/^HTTP 200 //p' | jq -e --arg u "$HARD_URL" '.[0].url == $u' > /dev/null 2>&1 && \
+       [[ "$DEMO_UNSIGNED_LOOKUP" == "HTTP 403 "* ]]; then
+        log_success "demo_client.py lookup: signed lookup returns ${HARD_URL}, unsigned lookup HTTP 403."
+    else
+        log_error "demo_client.py lookup unexpected (signed: ${DEMO_LOOKUP:0:120}, unsigned: ${DEMO_UNSIGNED_LOOKUP:0:120})!"
+        HARD_PASS=false
+    fi
+    DEMO_CLIENT_CHECKS=(
+        "signed reading through a signed registry lookup:200:--registry ${HARD_REGISTRY_URL} --device hardened-sensor --temp 21.5"
+        "reading altered after signing:401:--url ${HARD_URL} --device hardened-sensor --temp 21.5 --tamper-temp 99.9"
+        "reading signed 60 s ago:401:--url ${HARD_URL} --device hardened-sensor --temp 21.5 --ts-offset -60"
+        "unsigned reading:401:--url ${HARD_URL} --device hardened-sensor --temp 21.5 --unsigned"
+    )
+    for check in "${DEMO_CLIENT_CHECKS[@]}"; do
+        desc="${check%%:*}"
+        rest="${check#*:}"
+        want="${rest%%:*}"
+        # shellcheck disable=SC2086
+        got=$($DEMO_CLIENT ingest ${rest#*:} 2>&1 | grep -o '^HTTP [0-9]*' | awk '{print $2}')
+        if [ "$got" = "$want" ]; then
+            log_success "demo_client.py ingest: ${desc} -> HTTP ${got}."
+        else
+            log_error "demo_client.py ingest: ${desc} -> HTTP ${got:-none}, expected ${want}!"
+            HARD_PASS=false
+        fi
+    done
     HARD_LIMITED=0
     for _ in {1..25}; do
         [ "$(hard_ingest "$GOOD" unsigned)" = "429" ] && HARD_LIMITED=$((HARD_LIMITED + 1))
@@ -2090,6 +2122,38 @@ else
     log_error "Monitoring or SIEM configuration check failed (see above)!"
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Monitoring & SIEM Configuration (Prometheus, Wazuh)")
+fi
+
+# The alert view used by run.sh (check_monitoring.py --alerts-only): one row per fired rule,
+# with the active response read from ossec.conf and the last alert's fields filled in
+ALERTS_OUT="${TEST_TMP_DIR}/alerts_only.txt"
+python3 scripts/check_monitoring.py --alerts-only \
+    --log "bft_events=${TEST_TMP_DIR}/bft_events.log" \
+    --log "mtd_events=${TEST_TMP_DIR}/mtd_events.log" \
+    --log "ingestion_access=${TEST_TMP_DIR}/ingestion_access.log" \
+    --log "mtd_decoy=${TEST_TMP_DIR}/mtd_decoy.log" \
+    --expect "100100,100204,100310,100311" > "$ALERTS_OUT" 2>&1
+ALERTS_RC=$?
+if [ "$ALERTS_RC" -eq 0 ] && grep -q '^every expected rule fired' "$ALERTS_OUT" && \
+   grep -Eq '^100100 +12 +[0-9]+  firewall-drop,mtd-rotate +SSLE SIEM Alert: Shellshock' "$ALERTS_OUT" && \
+   grep -Eq '^100310 +5 +[0-9]+  alert only +SSLE MTD: 127\.0\.0\.1 used retired endpoint http://127\.0\.0\.1:[0-9]+ on p[0-9] [0-9.]+s after its retirement' "$ALERTS_OUT" && \
+   grep -Eq '^100204 +10 +[0-9]+  alert only +SSLE SIEM Alert: Faulty BFT replica \[r[0-9]\]' "$ALERTS_OUT" && \
+   ! grep -q '\$(' "$ALERTS_OUT"; then
+    log_success "check_monitoring.py --alerts-only: $(grep -Ec '^1[0-9]{5} ' "$ALERTS_OUT") rules listed with their active response and filled-in descriptions."
+else
+    log_error "check_monitoring.py --alerts-only output unexpected (exit ${ALERTS_RC}):"
+    cat "$ALERTS_OUT"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Monitoring: Wazuh Alert View (--alerts-only)")
+fi
+NO_EXPECT_RC=0
+python3 scripts/check_monitoring.py --alerts-only --log "mtd_decoy=${TEST_TMP_DIR}/mtd_decoy.log" --expect 100100 > /dev/null 2>&1 || NO_EXPECT_RC=$?
+if [ "$NO_EXPECT_RC" -eq 1 ]; then
+    log_success "check_monitoring.py --alerts-only exits 1 when an expected rule did not fire."
+else
+    log_error "check_monitoring.py --alerts-only exited ${NO_EXPECT_RC} with a missing expected rule (expected 1)!"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Monitoring: Wazuh Alert View (--alerts-only)")
 fi
 
 

@@ -23,6 +23,10 @@ Run by test_runner.sh (no Prometheus or Wazuh needed). It checks:
     - optionally (--log), real log files captured during the test run: every BFT and MTD
       event line must be decoded, and the --expect rules must fire at least once.
 
+With --alerts-only (used by run.sh) the configuration checks are skipped: the --log files are
+replayed through the emulator and the alerts are printed, one row per rule (level, number of
+alerts, active response from ossec.conf, last alert with its fields filled in).
+
 The emulator approximates wazuh-analysisd for these rules only; deploy.sh runs the same
 samples through wazuh-logtest on the deployed manager (monitoring/wazuh/verify_rules.sh).
 
@@ -234,6 +238,7 @@ class Rule:
         self.match = el.find("match")
         self.id_match = el.findtext("id")
         self.fields = [(f.get("name"), pcre(f.text) if f.get("type") == "pcre2" else f.text) for f in el.findall("field")]
+        self.description = " ".join((el.findtext("description") or "").split())
         self.children = []
         self.composites = []
 
@@ -523,13 +528,66 @@ def check_captured_logs(emu_factory, logs, expect):
               f"Expected rules did not fire on the captured logs: {missing}")
 
 
+def render_description(rule, ev):
+    """The rule description with its $(field) placeholders filled from the decoded event."""
+    fields = dict(ev["fields"])
+    fields.setdefault("url", fields.get("url") or "-")
+    return re.sub(r"\$\((\w+)\)", lambda m: str(fields.get(m.group(1), "-")), rule.description)
+
+
+def show_alerts(repo, logs, expect):
+    """--alerts-only: the alerts the custom rules raise on captured logs, one row per rule."""
+    decoders, rules = load_wazuh(repo)
+    emu = Emulator(decoders, rules)
+    responses = ar_rule_lists(open(os.path.join(repo, "monitoring", "wazuh", "ossec.conf")).read())
+    response_of = {}
+    for cmd, lists in responses.items():
+        for rid in (lists[0] if lists else []):
+            response_of.setdefault(rid, []).append(cmd)
+
+    events = []
+    for spec in logs:
+        name, _, path = spec.partition("=")
+        if not os.path.exists(path):
+            print(f"{name}: log not found ({path})")
+            continue
+        lines = [l.rstrip("\n") for l in open(path, errors="replace") if l.strip()]
+        events.extend((event_time(l), l) for l in lines)
+        print(f"{name}: {len(lines)} lines read from {path}")
+    count, last = {}, {}
+    for t, line in sorted(events, key=lambda e: e[0]):
+        ev, rule = emu.process(line, t)
+        if rule is None or rule.level == 0:
+            continue
+        count[rule.id] = count.get(rule.id, 0) + 1
+        last[rule.id] = (rule, ev)
+
+    print("")
+    print(f"{'rule':<7} {'level':>5} {'alerts':>6}  {'active response':<24}  last alert")
+    for rid in sorted(count):
+        rule, ev = last[rid]
+        response = ",".join(response_of.get(rid, [])) or "alert only"
+        print(f"{rid:<7} {rule.level:>5} {count[rid]:>6}  {response:<24}  {render_description(rule, ev)}")
+    missing = [r for r in expect if r not in count]
+    if expect:
+        print("")
+        print(f"expected rules missing: {', '.join(missing)}" if missing else f"every expected rule fired: {', '.join(expect)}")
+    return 1 if missing else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Offline validation of the SSLE monitoring and SIEM configuration")
     parser.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     parser.add_argument("--log", action="append", default=[],
                         help="name=path of a captured log (bft_events, mtd_events, *_access)")
     parser.add_argument("--expect", default="", help="Comma-separated rule IDs that must fire on the captured logs")
+    parser.add_argument("--alerts-only", action="store_true",
+                        help="Skip the configuration checks; print the alerts the rules raise on the --log files "
+                             "(rule, level, count, active response, last alert)")
     args = parser.parse_args()
+
+    if args.alerts_only:
+        return show_alerts(args.repo, args.log, [r for r in args.expect.split(",") if r])
 
     check_prometheus(args.repo)
     try:
