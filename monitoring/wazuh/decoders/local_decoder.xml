@@ -78,7 +78,7 @@
   Project 2: Moving Target Defense events (docs/design_mtd.md). Written by the MTD controller
   on the host to MTD_EVENT_LOG and read by the Wazuh manager through a read-only bind mount at
   /var/log/ssle/mtd/mtd_events.log, e.g.
-    MTD_ROTATION ts=2026-12-19T12:00:00Z seq=3 trigger=wazuh reason="rule 100102 ..." old=http://... old_fqsn=... new=http://... new_fqsn=... duration_ms=812 attempts=1
+    MTD_ROTATION ts=2026-12-19T12:00:00Z seq=3 trigger=wazuh reason="rule 100102 ..." old=http://... old_fqsn=... new=http://... new_fqsn=... duration_ms=812 attempts=1 new_image=debian-12 new_variant=v1a2b3c4d
     MTD_TRIGGER ts=2026-12-19T12:00:05Z source=prometheus reason="IngestionRequestFlood ..." action=suppressed why=cooldown
 -->
 <decoder name="ssle-mtd-event">
@@ -125,6 +125,13 @@
   <parent>ssle-mtd-event</parent>
   <regex type="pcre2"> old=(\S+) old_fqsn=\S+ new=(\S+) new_fqsn=(\S+)</regex>
   <order>old_endpoint, new_endpoint, new_fqsn</order>
+</decoder>
+
+<!-- Build diversification (docs/design_mtd.md section 13): base image and binary variant of the new endpoint -->
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> new_image=(\S+) new_variant=(\S+)</regex>
+  <order>new_image, new_variant</order>
 </decoder>
 
 <decoder name="ssle-mtd-event">

@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	mrand "math/rand"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"simple_soa/internal/function"
 	"simple_soa/internal/models"
@@ -26,7 +28,8 @@ const testToken = "test-trigger-token"
 var testDiscoveryKey = []byte("sensor-shared-key")
 
 // fakeBackend runs a minimal ingestion gateway in-process for every instance: /health answers
-// with the instance's service ID and /ingest counts accepted readings.
+// with the instance's service ID and the build variant of its member ("build-<member>"), and
+// /ingest counts accepted readings.
 type fakeBackend struct {
 	pool     []string
 	failNext atomic.Int32 // number of upcoming Start calls that produce an unhealthy instance
@@ -60,7 +63,7 @@ func (b *fakeBackend) Start(member string, _ int, serviceID string) (*Instance, 
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		function.RespondJSON(w, http.StatusOK, map[string]string{"status": "UP", "service": "ingestion", "service_id": serviceID})
+		function.RespondJSON(w, http.StatusOK, map[string]string{"status": "UP", "service": "ingestion", "service_id": serviceID, "build_variant": "build-" + member})
 	})
 	mux.HandleFunc("POST /ingest", func(w http.ResponseWriter, r *http.Request) {
 		b.accepted.Add(1)
@@ -539,7 +542,7 @@ func TestEventLogAndMonitoringMetrics(t *testing.T) {
 	text := events.String()
 	for _, re := range []*regexp.Regexp{
 		regexp.MustCompile(`(?m)^MTD_ROTATION ts=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ seq=1 trigger=initial `),
-		regexp.MustCompile(`(?m)^MTD_ROTATION ts=\S+Z seq=2 trigger=manual reason="event log test" old=http://\S+ old_fqsn=\S+ new=http://\S+ new_fqsn=\S+ duration_ms=\d+ attempts=1$`),
+		regexp.MustCompile(`(?m)^MTD_ROTATION ts=\S+Z seq=2 trigger=manual reason="event log test" old=http://\S+ old_fqsn=\S+ new=http://\S+ new_fqsn=\S+ duration_ms=\d+ attempts=1 new_image=none new_variant=build-p\d$`),
 		regexp.MustCompile(`(?m)^MTD_RETIRED ts=\S+Z service_id=\S+ url=http://\S+ member=p\d alive_secs=`),
 	} {
 		if !re.MatchString(text) {
@@ -629,4 +632,135 @@ func TestLoadEnvFile(t *testing.T) {
 	if len(env) != 2 || env[0] != "REGISTRY_URL=http://r:5050" || env[1] != "RATE_LIMIT_RPS=15.0" {
 		t.Errorf("Unexpected parsed environment: %v", env)
 	}
+}
+
+// TestRotationRecordsBuildVariant checks that the controller records the build variant each
+// instance reports in /health (build diversification, docs/design_mtd.md section 13).
+func TestRotationRecordsBuildVariant(t *testing.T) {
+	env := newTestEnv(t, nil)
+	for i := 0; i < 3; i++ {
+		rot, err := env.ctrl.Rotate(TriggerManual, "variant test")
+		if err != nil {
+			t.Fatalf("Rotation failed: %v", err)
+		}
+		if rot.New.Variant != "build-"+rot.New.Member {
+			t.Errorf("Expected variant build-%s for the new endpoint, got %q", rot.New.Member, rot.New.Variant)
+		}
+		if rot.Old.Variant == rot.New.Variant {
+			t.Errorf("Consecutive endpoints run the same build variant %q", rot.New.Variant)
+		}
+		if rot.New.Image != "" {
+			t.Errorf("Expected no image label without Config.Images, got %q", rot.New.Image)
+		}
+	}
+}
+
+// TestRotationAlternatesBaseImages checks that, with image labels, every rotation moves the
+// gateway to a member with another base image, also when the pool has two members of the
+// same image.
+func TestRotationAlternatesBaseImages(t *testing.T) {
+	images := map[string]string{"p1": "ubuntu-22.04", "p2": "debian-12", "p3": "ubuntu-22.04"}
+	events := &lockedBuffer{}
+	env := newTestEnv(t, func(c *Config) {
+		c.Images = images
+		c.EventLog = events
+		c.Overlap = 50 * time.Millisecond
+		c.Rand = mrand.New(mrand.NewSource(7)) // deterministic choice between p1 and p3
+	})
+	seenUbuntu := map[string]bool{}
+	for i := 0; i < 20; i++ {
+		rot, err := env.ctrl.Rotate(TriggerManual, "image test")
+		if err != nil {
+			t.Fatalf("Rotation %d failed: %v", i+1, err)
+		}
+		if rot.New.Image != images[rot.New.Member] || rot.Old.Image != images[rot.Old.Member] {
+			t.Fatalf("Image labels do not match the members: %+v", rot)
+		}
+		if rot.New.Image == rot.Old.Image {
+			t.Errorf("Rotation %d stayed on image %s (%s -> %s)", i+1, rot.New.Image, rot.Old.Member, rot.New.Member)
+		}
+		if rot.New.Image == "ubuntu-22.04" {
+			seenUbuntu[rot.New.Member] = true
+		}
+	}
+	if !seenUbuntu["p1"] || !seenUbuntu["p3"] {
+		t.Errorf("Expected both ubuntu members to be used, got %v", seenUbuntu)
+	}
+	if !regexp.MustCompile(`(?m)^MTD_ROTATION .* new_image=(ubuntu-22\.04|debian-12) new_variant=build-p\d$`).MatchString(events.String()) {
+		t.Errorf("Rotation events lack the image and variant fields:\n%s", events.String())
+	}
+
+	// The status reports the image labels of the pool and of the active endpoint.
+	req, _ := http.NewRequest(http.MethodGet, env.api.URL+"/status", nil)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /status failed: %v", err)
+	}
+	defer resp.Body.Close()
+	var status struct {
+		PoolImages map[string]string `json:"pool_images"`
+		Active     EndpointInfo      `json:"active"`
+	}
+	json.NewDecoder(resp.Body).Decode(&status)
+	if status.PoolImages["p2"] != "debian-12" || status.Active.Image == "" || status.Active.Variant == "" {
+		t.Errorf("Status lacks the image labels or the active variant: %+v", status)
+	}
+}
+
+// A pool with a single image falls back to the ordinary choice of another member.
+func TestRotationWithOneImageStillMovesMember(t *testing.T) {
+	env := newTestEnv(t, func(c *Config) {
+		c.Images = map[string]string{"p1": "ubuntu-22.04", "p2": "ubuntu-22.04", "p3": "ubuntu-22.04"}
+	})
+	for i := 0; i < 3; i++ {
+		rot, err := env.ctrl.Rotate(TriggerManual, "one image")
+		if err != nil {
+			t.Fatalf("Rotation failed: %v", err)
+		}
+		if rot.New.Member == rot.Old.Member {
+			t.Errorf("Expected another member, stayed on %s", rot.New.Member)
+		}
+	}
+}
+
+// TestLocalBackendRunsMemberVariant checks that the local backend starts the member's own
+// binary from VariantDir, and refuses a member without one.
+func TestLocalBackendRunsMemberVariant(t *testing.T) {
+	dir := t.TempDir()
+	marks := dir + "/started"
+	for _, m := range []string{"p1", "p2"} {
+		script := "#!/bin/sh\necho " + m + " >> \"$MARK_FILE\"\nexec sleep 30\n"
+		if err := os.WriteFile(dir+"/ingestion-"+m, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := &LocalBackend{Binary: "/nonexistent/ingestion", VariantDir: dir, Pool: []string{"p1", "p2", "p3"}, Env: []string{"MARK_FILE=" + marks}}
+	for i, m := range []string{"p2", "p1"} {
+		inst, err := b.Start(m, freePort(t), "ingestion-variant-"+m)
+		if err != nil {
+			t.Fatalf("Start on %s failed: %v", m, err)
+		}
+		waitFor(t, "the variant of "+m+" to start", 2*time.Second, func() bool {
+			data, _ := os.ReadFile(marks)
+			return len(strings.Fields(string(data))) == i+1
+		})
+		b.Stop(inst, 100*time.Millisecond)
+	}
+	if data, _ := os.ReadFile(marks); strings.Join(strings.Fields(string(data)), ",") != "p2,p1" {
+		t.Errorf("Expected the variants of p2 then p1 to run, got %q", data)
+	}
+	if _, err := b.Start("p3", freePort(t), "ingestion-variant-p3"); err == nil || !strings.Contains(err.Error(), "no ingestion variant for member p3") {
+		t.Errorf("Expected a missing variant to be refused, got %v", err)
+	}
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
 }

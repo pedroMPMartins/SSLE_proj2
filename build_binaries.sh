@@ -17,6 +17,12 @@ CGO_ENABLED=0 go build -o bin/bft_keygen ./cmd/bft_keygen
 CGO_ENABLED=0 go build -o bin/mtd_controller ./cmd/mtd_controller
 CGO_ENABLED=0 go build -o bin/bft_bench ./cmd/bft_bench
 CGO_ENABLED=0 go build -o bin/mtd_bench ./cmd/mtd_bench
+CGO_ENABLED=0 go build -o bin/diversity_bench ./cmd/diversity_bench
+
+# Build diversification of the moving gateway (docs/design_mtd.md section 13): one ingestion
+# variant per local pool member (run.sh); deploy.sh builds its own for the Incus pool
+echo "==> Building the diversified ingestion variants (local pool p1, p2, p3)..."
+scripts/build_ingestion_variants.sh -o bin/ingestion_variants -m p1,p2,p3
 
 echo "==> Build complete:"
 ls -lh bin/

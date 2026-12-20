@@ -135,13 +135,18 @@
 - [ ] Submit the report, repository and video by December 31.
 
 
-## 9. Bonus (only if time allows): build diversification
+## 9. Bonus: build diversification
 
-Not part of the core plan. The MTD design moves only the network endpoint; build diversity is future work unless there is time left.
+Implemented ahead of the report and the demo, so both can include it (design: `docs/design_mtd.md` section 13).
 
-- [ ] Alternate base images across the ingestion pool (e.g. Ubuntu 22.04 and Debian 12), so an exploit tuned to one userland does not work on every rotation.
-- [ ] Randomized ingestion binary builds per pool member (e.g. varied build flags or linker padding), so the binaries differ between rotations.
+- [x] Alternate base images across the ingestion pool (e.g. Ubuntu 22.04 and Debian 12), so an exploit tuned to one userland does not work on every rotation.
+  - `deploy.sh` alternates `MTD_POOL_IMAGES` (default `images:ubuntu/22.04,images:debian/12`) over the pool members and passes the members' real userland labels (from `/etc/os-release`) to the controller. With labels, every rotation moves the gateway to a member with another image. `MTD_DIVERSIFY=false` turns diversification off.
+- [x] Randomized ingestion binary builds per pool member (e.g. varied build flags or linker padding), so the binaries differ between rotations.
+  - `scripts/build_ingestion_variants.sh` builds one variant per member, with a random function layout (`-randlayout`), random read-only padding, random strip and inlining flags, and garble with a random seed when garble is installed. The variant ID shows in `/health`, in `/status` and in the `MTD_ROTATION` events (`new_image=`, `new_variant=`, extracted by the Wazuh decoder).
+  - garble needs a version that matches the Go toolchain (v0.15.0 for Go 1.25) and a toolchain outside the module cache (`GOTOOLCHAIN=local`). Without it, the scripts warn and build Go-native variants.
 - [ ] Measure the extra build and deploy cost, and add the results to the report.
+  - Local part done: `scripts/run_diversity_benchmark.sh`, part of `run_evaluation.sh`. Same-address ROP gadget survival is 100% between identical builds and at most 0.04% between diversified ones, while 70 to 88% of the gadget bytes still exist elsewhere. A warm Go-native variant builds in 0.9 s and a garble variant in about 60 s. Median start-up is 9 to 11 ms against 6.4 ms, and rotation time does not change (107 ms).
+  - Still to do: run `scripts/run_diversity_incus_benchmark.sh` on the VM (launch, push and start-up time per image, disk use, userland versions), then add the results to the report (phase 6).
 
 
 ## 10. Future work (only if time allows): detecting scans of retired endpoints

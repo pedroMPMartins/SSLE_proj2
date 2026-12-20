@@ -21,6 +21,10 @@ type LocalBackend struct {
 	Pool   []string // logical pool members (default p1, p2, p3)
 	Env    []string // KEY=VALUE environment shared by every instance (from MTD_INGESTION_ENV_FILE)
 	LogDir string   // directory for per-instance logs (default: discard)
+
+	// VariantDir, when set, holds one diversified binary per member (ingestion-<member>, from
+	// scripts/build_ingestion_variants.sh); it replaces Binary.
+	VariantDir string
 }
 
 type localHandle struct {
@@ -47,6 +51,18 @@ func (b *LocalBackend) host() string {
 	return b.Host
 }
 
+// binaryFor returns the ingestion binary of a member: its own variant when VariantDir is set.
+func (b *LocalBackend) binaryFor(member string) (string, error) {
+	if b.VariantDir == "" {
+		return b.Binary, nil
+	}
+	p := filepath.Join(b.VariantDir, "ingestion-"+member)
+	if st, err := os.Stat(p); err != nil || st.IsDir() {
+		return "", fmt.Errorf("no ingestion variant for member %s in %s", member, b.VariantDir)
+	}
+	return p, nil
+}
+
 // Start implements Backend.
 func (b *LocalBackend) Start(member string, port int, serviceID string) (*Instance, error) {
 	// Refuse a port that is already taken, so the controller tries another target.
@@ -56,10 +72,14 @@ func (b *LocalBackend) Start(member string, port int, serviceID string) (*Instan
 	}
 	l.Close()
 
+	binary, err := b.binaryFor(member)
+	if err != nil {
+		return nil, err
+	}
 	url := fmt.Sprintf("http://%s:%d", b.host(), port)
 	logicalEnv := "local:ingestion-" + member
 
-	cmd := exec.Command(b.Binary)
+	cmd := exec.Command(binary)
 	// The instances get a minimal environment: the shared settings plus their own endpoint.
 	// The controller's secrets (trigger token, signing key path) are never passed on.
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
@@ -83,7 +103,7 @@ func (b *LocalBackend) Start(member string, port int, serviceID string) (*Instan
 		}
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start %s: %w", b.Binary, err)
+		return nil, fmt.Errorf("failed to start %s: %w", binary, err)
 	}
 	h := &localHandle{cmd: cmd, done: make(chan struct{})}
 	go func() {

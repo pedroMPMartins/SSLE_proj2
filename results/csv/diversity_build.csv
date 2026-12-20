@@ -1,0 +1,12 @@
+kind,name,variant,method,strip,noinline,padding_bytes,size_bytes,build_secs
+baseline,b1,default,ordinary,false,false,0,15300455,34.41
+baseline,b2,default,ordinary,false,false,0,15300455,0.89
+native,n1,v6a403c95,native,true,true,7456,10240184,36.03
+native,n2,v6f618ab9,native,true,true,5571,10240184,0.67
+native,n3,v865f3f01,native,false,true,1711,14533058,0.91
+native,n4,vddcc738e,native,false,true,2279,14530330,0.88
+native,n5,v2058fb6e,native,false,true,3697,14534994,0.88
+native,n6,vb94af9da,native,false,false,14658,15432451,1.06
+garble,g1,ve7d0a73a,garble,true,false,15438,13717688,65.73
+garble,g2,v71a235ee,garble,true,false,15085,13734072,53.64
+garble,g3,v4663ea04,garble,false,false,10436,13734072,59.40

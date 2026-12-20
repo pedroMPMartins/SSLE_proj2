@@ -167,6 +167,8 @@ for arg in "$@"; do
             echo ""
             echo "The ingestion gateway runs under the MTD controller (local backend): it moves to a"
             echo "random port every MTD_INTERVAL_SECS (default 60) +/- MTD_JITTER_SECS (default 20)."
+            echo "Each pool member (p1, p2, p3) runs its own diversified ingestion binary"
+            echo "(bin/ingestion_variants); set MTD_DIVERSIFY=false to run the same binary everywhere."
             echo "  -a, --auto              Run full demo automatically without interactive prompt at the end"
             echo "  -h, --help              Show this help message and exit"
             exit 0
@@ -244,6 +246,21 @@ if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/atta
 fi
 log_success "All binaries compiled and ready for execution."
 
+# Build diversification (docs/design_mtd.md section 13): one ingestion variant per pool member
+MTD_VARIANT_DIR=""
+if [ "${MTD_DIVERSIFY:-true}" = true ]; then
+    if [ ! -f ./bin/ingestion_variants/ingestion-p1 ] || [ ! -f ./bin/ingestion_variants/ingestion-p2 ] || [ ! -f ./bin/ingestion_variants/ingestion-p3 ]; then
+        log_info "Building the diversified ingestion variants for the local pool (p1, p2, p3)..."
+        scripts/build_ingestion_variants.sh -o ./bin/ingestion_variants -m p1,p2,p3 >/dev/null 2>&1 || true
+    fi
+    if [ -f ./bin/ingestion_variants/ingestion-p1 ] && [ -f ./bin/ingestion_variants/ingestion-p2 ] && [ -f ./bin/ingestion_variants/ingestion-p3 ]; then
+        MTD_VARIANT_DIR="./bin/ingestion_variants"
+        log_success "Ingestion pool diversified: $(awk -F, 'NR > 1 {printf "%s%s=%s", sep, $1, $2; sep=", "}' ./bin/ingestion_variants/manifest.csv)."
+    else
+        log_info "Could not build the ingestion variants: every pool member runs ./bin/ingestion."
+    fi
+fi
+
 # ------------------------------------------------------------------------------
 # STAGE 1: Infrastructure Provisioning (Services & Exporters)
 # ------------------------------------------------------------------------------
@@ -319,6 +336,7 @@ PORT="${PORT_MTD_CONTROLLER}" \
 MTD_LISTEN_ADDR="127.0.0.1" \
 MTD_BACKEND="local" \
 MTD_INGESTION_BINARY="./bin/ingestion" \
+MTD_INGESTION_VARIANT_DIR="${MTD_VARIANT_DIR}" \
 MTD_INGESTION_ENV_FILE="${MTD_DIR}/ingestion.env" \
 MTD_LOG_DIR="${MTD_DIR}" \
 REGISTRY_URL="${REGISTRY_URL}" \

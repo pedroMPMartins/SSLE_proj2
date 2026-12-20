@@ -71,13 +71,15 @@ func (c *Controller) Handler() http.Handler {
 		c.mu.Lock()
 		var draining *EndpointInfo
 		if c.draining != nil {
-			draining = &EndpointInfo{ServiceID: c.draining.ServiceID, URL: c.draining.URL, Member: c.draining.Member, StartedAt: c.draining.StartedAt}
+			draining = &EndpointInfo{ServiceID: c.draining.ServiceID, URL: c.draining.URL, Member: c.draining.Member,
+				Image: c.cfg.Images[c.draining.Member], Variant: c.draining.Variant, StartedAt: c.draining.StartedAt}
 		}
 		next := c.nextDue
 		c.mu.Unlock()
 		resp := map[string]any{
 			"backend":           c.cfg.Backend.Name(),
 			"pool":              c.cfg.Backend.Members(),
+			"pool_images":       c.cfg.Images,
 			"active":            c.Active(),
 			"draining":          draining,
 			"history":           c.History(),

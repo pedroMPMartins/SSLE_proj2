@@ -128,6 +128,7 @@ func main() {
 		registryURL = "http://localhost:5050"
 	}
 
+	log.Printf("[Ingestion] Build variant %s (%d padding bytes)\n", buildVariant, len(buildPadding))
 	initBFTClient()
 
 	accessLogger = function.NewAccessLogger("ingestion", accessLogPath)
@@ -163,6 +164,8 @@ func main() {
 			"blocked_devices_count":    len(strings.Split(blockedDevicesList, ",")),
 			"service_id":               serviceID,
 			"mtd_managed":              mtdManaged,
+			"build_variant":            buildVariant,
+			"build_padding_bytes":      len(buildPadding),
 		})
 	})
 

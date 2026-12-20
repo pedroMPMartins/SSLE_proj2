@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # SSLE Project 2: shared helpers of the evaluation scripts (TODO section 5)
-# Sourced by run_bft_benchmark.sh, run_mtd_benchmark.sh and run_scalability_benchmark.sh.
+# Sourced by run_bft_benchmark.sh, run_mtd_benchmark.sh, run_scalability_benchmark.sh and
+# run_diversity_benchmark.sh.
 #
 # Every experiment runs as local processes on 127.0.0.1 in an isolated workspace, on its own
 # ports (never the dev ports 5050, 5001-5003, 5011-5014, 7070 nor the test_runner.sh ports):
 #   16050       evaluation registry          16051       registry of the registry-load sweep
 #   16070       MTD controller               16101-16110 BFT replicas r1..r10
 #   16200       single-node storage          27000-27999 moving ingestion gateway
+#   16300       ingestion startup timing (run_diversity_benchmark.sh)
 #
 # Environment (all optional):
 #   RESULTS_DIR   output directory (default <repo>/results): csv/, csv/raw/, figures/
@@ -35,6 +37,7 @@ EVAL_LOAD_REGISTRY_PORT=16051
 EVAL_MTD_PORT=16070
 EVAL_REPLICA_BASE_PORT=16100 # replica ri listens on 16100 + i
 EVAL_SINGLE_STORAGE_PORT=16200
+EVAL_STARTUP_PORT=16300
 EVAL_MTD_PORT_MIN=27000
 EVAL_MTD_PORT_MAX=27999
 EVAL_HMAC_SECRET="ssle-eval-sensor-key-321"
@@ -64,7 +67,7 @@ BFT_STORAGE="${BFT_STORAGE:-tmpfs}"
 
 eval_ports() {
     local p
-    echo "$EVAL_REGISTRY_PORT $EVAL_LOAD_REGISTRY_PORT $EVAL_MTD_PORT $EVAL_SINGLE_STORAGE_PORT"
+    echo "$EVAL_REGISTRY_PORT $EVAL_LOAD_REGISTRY_PORT $EVAL_MTD_PORT $EVAL_SINGLE_STORAGE_PORT $EVAL_STARTUP_PORT"
     for p in $(seq 1 10); do
         echo "$((EVAL_REPLICA_BASE_PORT + p))"
     done
@@ -112,7 +115,7 @@ eval_init() {
         mkdir -p "$BIN_DIR"
         log_info "Building the binaries into ${BIN_DIR}..."
         local cmd
-        for cmd in registry storage ingestion mtd_controller attacker bft_keygen bft_bench mtd_bench; do
+        for cmd in registry storage ingestion mtd_controller attacker bft_keygen bft_bench mtd_bench diversity_bench; do
             (cd "$EVAL_ROOT" && go build -o "${BIN_DIR}/${cmd}" "./cmd/${cmd}") || {
                 log_error "Failed to build cmd/${cmd}"
                 exit 1

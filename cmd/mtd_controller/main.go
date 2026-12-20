@@ -15,6 +15,12 @@
 //	MTD_POOL                    comma-separated pool members (local default p1,p2,p3; incus: container names)
 //	MTD_INGESTION_BINARY        local: path to the ingestion binary (default ./bin/ingestion);
 //	                            incus: path inside the containers (default /usr/local/bin/ingestion)
+//	MTD_INGESTION_VARIANT_DIR   local: directory with one diversified binary per member
+//	                            (ingestion-<member>, scripts/build_ingestion_variants.sh); replaces
+//	                            MTD_INGESTION_BINARY. With incus each container holds its own variant.
+//	MTD_POOL_IMAGES             optional comma-separated base image label of each MTD_POOL member, in
+//	                            the same order (e.g. ubuntu-22.04,debian-12,ubuntu-22.04); rotations
+//	                            then move to a member with another image whenever there is one
 //	MTD_INGESTION_ENV_FILE      shared ingestion settings (local: host file; incus: file inside the
 //	                            containers, default /etc/ssle/ingestion.env)
 //	MTD_HOST                    local: address the instances are reached at (default 127.0.0.1)
@@ -96,6 +102,23 @@ func splitList(s string) []string {
 	return out
 }
 
+// poolImages maps every pool member to its image label (MTD_POOL_IMAGES, same order as the
+// pool). An empty list means no labels.
+func poolImages(members []string, list string) (map[string]string, error) {
+	labels := splitList(list)
+	if len(labels) == 0 {
+		return nil, nil
+	}
+	if len(labels) != len(members) {
+		return nil, fmt.Errorf("MTD_POOL_IMAGES has %d labels for %d pool members", len(labels), len(members))
+	}
+	images := make(map[string]string, len(members))
+	for i, m := range members {
+		images[m] = labels[i]
+	}
+	return images, nil
+}
+
 func keygen(outDir string) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -141,11 +164,12 @@ func main() {
 			log.Fatalf("[MTD] %v", err)
 		}
 		backend = &mtd.LocalBackend{
-			Binary: getEnv("MTD_INGESTION_BINARY", "./bin/ingestion"),
-			Host:   getEnv("MTD_HOST", "127.0.0.1"),
-			Pool:   splitList(getEnv("MTD_POOL", "p1,p2,p3")),
-			Env:    env,
-			LogDir: os.Getenv("MTD_LOG_DIR"),
+			Binary:     getEnv("MTD_INGESTION_BINARY", "./bin/ingestion"),
+			Host:       getEnv("MTD_HOST", "127.0.0.1"),
+			Pool:       splitList(getEnv("MTD_POOL", "p1,p2,p3")),
+			Env:        env,
+			LogDir:     os.Getenv("MTD_LOG_DIR"),
+			VariantDir: os.Getenv("MTD_INGESTION_VARIANT_DIR"),
 		}
 	case "incus":
 		pool := splitList(os.Getenv("MTD_POOL"))
@@ -159,6 +183,11 @@ func main() {
 		}
 	default:
 		log.Fatalf("[MTD] Unknown MTD_BACKEND %q (local or incus)", os.Getenv("MTD_BACKEND"))
+	}
+
+	images, err := poolImages(backend.Members(), os.Getenv("MTD_POOL_IMAGES"))
+	if err != nil {
+		log.Fatalf("[MTD] %v", err)
 	}
 
 	var eventLog io.Writer
@@ -189,6 +218,7 @@ func main() {
 		Drain:         envSecs("MTD_DRAIN_SECS", 5),
 		Cooldown:      envSecs("MTD_REACTIVE_COOLDOWN_SECS", 15),
 		HealthTimeout: envSecs("MTD_HEALTH_TIMEOUT_SECS", 10),
+		Images:        images,
 		Token:         token,
 		WazuhRules:    splitList(getEnv("MTD_WAZUH_RULES", strings.Join(mtd.DefaultWazuhRules, ","))),
 		EventLog:      eventLog,
@@ -198,7 +228,7 @@ func main() {
 	addr := os.Getenv("MTD_LISTEN_ADDR") + ":" + port
 	server := function.NewHardenedServer(addr, ctrl.Handler())
 	go func() {
-		log.Printf("[MTD] Controller API listening on %s (backend %s, pool %v, key %q)", addr, backend.Name(), backend.Members(), keyID)
+		log.Printf("[MTD] Controller API listening on %s (backend %s, pool %v, images %v, key %q)", addr, backend.Name(), backend.Members(), images, keyID)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[MTD] API server failed: %v", err)
 		}

@@ -4,6 +4,7 @@ certs/
 bft_keys/
 .mtd_state/
 __pycache__/
+build/
 
 # Latex
 *.aux

@@ -25,18 +25,19 @@ This is the system developed for the second project of the SSLE course (Security
 
 - **[test_runner.sh](test_runner.sh)**: automated isolated CI regression test runner. Runs all 9 validation stages across dedicated high-range ports, including the BFT storage fault tolerance stage (4 local replicas).
 
-- **[build_binaries.sh](build_binaries.sh)**: build script compiling all static Go binaries into the `./bin/` directory.
+- **[build_binaries.sh](build_binaries.sh)**: build script compiling all static Go binaries into the `./bin/` directory, plus one diversified ingestion variant per local pool member (`./bin/ingestion_variants/`).
 
 - **cmd**: Go source code for all system microservices, exporters, and attacker simulation tools.
   - **[cmd/registry](cmd/registry)**: Service Registry with Hierarchical FQSN, locality-aware discovery, and rapid incident localization. With `BFT_CONFIG` or `MTD_PUBLIC_KEY` set it is hardened: Ed25519-signed writes for ingestion and storage replicas, and HMAC-signed discovery of the ingestion gateway.
   - **[cmd/ingestion](cmd/ingestion)**: IoT data ingestion gateway with rate limiting, input bounds checking, Shellshock header filtering, and HMAC-SHA256 signature verification. With `MTD_MANAGED=true` it leaves registration to the MTD controller.
-  - **[cmd/mtd_controller](cmd/mtd_controller)**: Moving Target Defense controller. Moves the ingestion gateway to a new pool member and port on a randomized timer or on Alertmanager and Wazuh triggers, and moves its registry entry with signed writes.
+  - **[cmd/mtd_controller](cmd/mtd_controller)**: Moving Target Defense controller. Moves the ingestion gateway to a new pool member and port on a randomized timer or on Alertmanager and Wazuh triggers, and moves its registry entry with signed writes. With build diversification, every member runs its own ingestion binary variant and each rotation also changes the base image (Ubuntu 22.04 and Debian 12 alternate).
   - **[cmd/storage](cmd/storage)**: SQLite persistent storage service for telemetry data. With `BFT_CONFIG` set it runs as one replica of the Byzantine fault tolerant storage, with its own database.
   - **[cmd/analytics](cmd/analytics)**: analytics worker calculating aggregate temperature statistics.
   - **[cmd/temperature](cmd/temperature)**: simulated IoT edge temperature sensor emitting HMAC-signed readings. Finds the moving gateway through signed registry lookups and re-resolves it when it disappears.
   - **[cmd/attacker](cmd/attacker)**: multi-mode adversary simulator (DDoS flood, Shellshock CVE-2014-6271, rogue deregistration, data tampering, forged BFT consensus messages, MTD reconnaissance, stale-endpoint attack, rogue registry updates).
   - **[cmd/bft_keygen](cmd/bft_keygen)**: generates the static BFT membership (`bft_config.json`) and the Ed25519 keys of the storage replicas and clients.
   - **[cmd/bft_bench](cmd/bft_bench)**: BFT storage benchmark client (closed-loop write load with throughput, latency and messages per write; effectiveness runs that classify every write and read as correct, wrong or failed; single-node storage baseline).
+  - **[cmd/diversity_bench](cmd/diversity_bench)**: build diversification benchmark (ROP gadget survival between ingestion builds, start-up time of each build).
   - **[cmd/mtd_bench](cmd/mtd_bench)**: MTD benchmark client (legitimate sensors with the real MTD client behavior, recording every reading; registry load generator for rotating services and resolving sensors).
   - **[cmd/health_exporter](cmd/health_exporter)**: Prometheus exporter exposing service health states with physical and logical location labels.
   - **[cmd/diagnostics_exporter](cmd/diagnostics_exporter)**: Prometheus exporter tracking requests per second and CPU usage.
@@ -47,6 +48,7 @@ This is the system developed for the second project of the SSLE course (Security
   - **[internal/function](internal/function)**: locality-aware service discovery algorithms and routing logic.
   - **[internal/registry](internal/registry)**: registry handlers and the Project 2 hardening (signed writes, replica key binding, concealed discovery).
   - **[internal/mtd](internal/mtd)**: MTD controller (rotation procedure, proactive and reactive triggers, HTTP API, Prometheus metrics) and its local and Incus backends.
+  - **[internal/diversity](internal/diversity)**: ROP gadget survival between two builds of the same program (same bytes at the same address, and anywhere), for the build diversification of the moving gateway.
   - **[internal/bft](internal/bft)**: simplified PBFT replica (signed consensus messages, view change, checkpoints, state transfer, Byzantine test modes) and the client library used by ingestion (writes) and analytics (snapshot reads).
 
 - **results**: output of `scripts/run_evaluation.sh`: `csv/` (summary CSV files, `csv/raw/` per-operation files and controller logs) and `figures/` (PDF for the report, PNG previews).
@@ -64,9 +66,12 @@ This is the system developed for the second project of the SSLE course (Security
   - **[scripts/check_monitoring.py](scripts/check_monitoring.py)**: offline validation of the Prometheus, Alertmanager and Wazuh configuration (structure, routing, decoder and rule emulation on samples and on the logs of a test run).
   - **[scripts/run_ddos_benchmark.sh](scripts/run_ddos_benchmark.sh)**: automated DDoS benchmark script measuring p50/p95 latencies and throughput under attack.
   - **[scripts/run_scalability_benchmark.sh](scripts/run_scalability_benchmark.sh)**: registry scale-up, WAN bandwidth model, measured single-node vs BFT storage throughput, and the registry load of the moving gateway.
-  - **[scripts/run_evaluation.sh](scripts/run_evaluation.sh)**: the complete Project 2 evaluation (about 40 minutes, `--quick` for a smoke test): runs the three benchmarks below and the figures.
+  - **[scripts/run_evaluation.sh](scripts/run_evaluation.sh)**: the complete Project 2 evaluation (about 45 minutes, `--quick` for a smoke test): runs the BFT, MTD, scalability and build diversification benchmarks and the figures.
   - **[scripts/run_bft_benchmark.sh](scripts/run_bft_benchmark.sh)**: BFT effectiveness (1 and 2 Byzantine replicas) and scalability (`n = 4, 7, 10`).
   - **[scripts/run_mtd_benchmark.sh](scripts/run_mtd_benchmark.sh)**: MTD effectiveness (attack reach rate with and without MTD) and cost (legitimate readings lost or delayed, rotation time) for several rotation intervals.
+  - **[scripts/build_ingestion_variants.sh](scripts/build_ingestion_variants.sh)**: builds one ingestion binary variant per MTD pool member (random function layout, padding and flags, garble when installed) and a manifest of the variants.
+  - **[scripts/run_diversity_benchmark.sh](scripts/run_diversity_benchmark.sh)**: build diversification cost and effectiveness (build time, size, gadget survival, start-up and rotation time).
+  - **[scripts/run_diversity_incus_benchmark.sh](scripts/run_diversity_incus_benchmark.sh)**: base image cost of the pool on the Incus VM (launch, push and start-up time per image, disk use, userland versions).
   - **[scripts/plot_results.py](scripts/plot_results.py)**: derives the staleness and rotation impact CSVs and draws every figure (PDF and PNG).
   - **[scripts/eval_lib.sh](scripts/eval_lib.sh)**: shared helpers and isolated ports of the evaluation scripts.
   - **[scripts/set_target_limits.sh](scripts/set_target_limits.sh)**: helper to set Incus CPU and memory cgroups resource limits.
@@ -76,7 +81,7 @@ This is the system developed for the second project of the SSLE course (Security
 
 - **docs**: technical documentation, threat modeling, and lab guide reports.
   - **[docs/design_bft.md](docs/design_bft.md)**: Project 2 design of the Byzantine fault tolerant storage (threat model, simplified PBFT protocol, view change, snapshot reads, checkpoints and state transfer).
-  - **[docs/design_mtd.md](docs/design_mtd.md)**: Project 2 design of the Moving Target Defense on the ingestion gateway (threat model, container pool rotation, triggers, registry hardening, client re-resolution).
+  - **[docs/design_mtd.md](docs/design_mtd.md)**: Project 2 design of the Moving Target Defense on the ingestion gateway (threat model, container pool rotation, triggers, registry hardening, client re-resolution, build diversification).
   - **[docs/three_threats_evaluation.md](docs/three_threats_evaluation.md)**: comprehensive evaluation of the three chosen threats according to syllabus criteria.
   - **[docs/attack_defense_tree.md](docs/attack_defense_tree.md)**: formal Attack-Defense Trees for the three syllabus threats.
   - **[docs/fcaps_fault_management.md](docs/fcaps_fault_management.md)**: 5-stage FCAPS fault management specifications and correlation matrices.

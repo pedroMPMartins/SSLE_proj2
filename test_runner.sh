@@ -286,6 +286,7 @@ SERVICES_TO_BUILD=(
     "mtd_controller:./cmd/mtd_controller"
     "bft_bench:./cmd/bft_bench"
     "mtd_bench:./cmd/mtd_bench"
+    "diversity_bench:./cmd/diversity_bench"
 )
 
 BUILD_FAIL=false
@@ -299,6 +300,17 @@ for item in "${SERVICES_TO_BUILD[@]}"; do
         BUILD_FAIL=true
     fi
 done
+
+# Build diversification (docs/design_mtd.md section 13): one ingestion variant per test pool
+# member; garble is used only when it is installed (otherwise a warning, Go-native variants)
+TEST_VARIANT_DIR="${TEST_BIN_DIR}/ingestion_variants"
+log_info "Building one diversified ingestion variant per test pool member (p1, p2, p3)..."
+if scripts/build_ingestion_variants.sh -o "$TEST_VARIANT_DIR" -m p1,p2,p3; then
+    log_success "Built ingestion variants: $(awk -F, 'NR > 1 {printf "%s%s=%s (%s)", sep, $1, $2, $3; sep=", "}' "${TEST_VARIANT_DIR}/manifest.csv")."
+else
+    log_error "Building the diversified ingestion variants failed!"
+    BUILD_FAIL=true
+fi
 
 if [ "$BUILD_FAIL" = true ]; then
     OVERALL_SUCCESS=false
@@ -344,6 +356,15 @@ else
     log_error "MTD controller unit tests failed!"
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Go Unit Tests (internal/mtd)")
+fi
+
+log_info "Executing build diversification unit tests (ROP gadget survival between builds)..."
+if go test -v ./internal/diversity; then
+    log_success "Build diversification unit tests (internal/diversity) passed."
+else
+    log_error "Build diversification unit tests failed!"
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Go Unit Tests (internal/diversity)")
 fi
 
 log_info "Executing subsystem integration & validation unit tests..."
@@ -449,7 +470,9 @@ done
 
 # 4. Ingestion under the MTD controller (controller on :17070; the gateway moves within
 #    :25000-25999). Proactive rotation is disabled so that the BFT step sees a stable endpoint;
-#    Step 8 drives the rotations explicitly.
+#    Step 8 drives the rotations explicitly. Each member runs its own binary variant; local
+#    processes have no base image, so the image labels (label-a, label-b) are emulated to
+#    exercise the controller's image alternation (Step 8.8).
 cat > "${TEST_MTD_DIR}/ingestion.env" << ENVEOF
 REGISTRY_URL=${TEST_REGISTRY_URL}
 BFT_CONFIG=${TEST_BFT_KEY_DIR}/bft_config.json
@@ -473,6 +496,8 @@ PORT="${TEST_MTD_PORT}" \
 MTD_LISTEN_ADDR="127.0.0.1" \
 MTD_BACKEND="local" \
 MTD_INGESTION_BINARY="${TEST_BIN_DIR}/ingestion" \
+MTD_INGESTION_VARIANT_DIR="${TEST_VARIANT_DIR}" \
+MTD_POOL_IMAGES="label-a,label-b,label-a" \
 MTD_INGESTION_ENV_FILE="${TEST_MTD_DIR}/ingestion.env" \
 MTD_LOG_DIR="${TEST_MTD_DIR}" \
 REGISTRY_URL="${TEST_REGISTRY_URL}" \
@@ -1820,6 +1845,72 @@ if [ "$HARD_PASS" != true ]; then
     FAILED_STEPS+=("MTD: Project 1 Defenses on Rotated Instances")
 fi
 
+# 8.8 Build diversification (docs/design_mtd.md section 13): every pool member runs its own
+#     binary variant, the variants share almost no gadget at the same address, and rotations
+#     always change the binary and the (emulated) base image label.
+log_info "8.8 Checking the build diversification of the gateway pool (binary variants and image alternation)..."
+DIV_PASS=true
+DIV_MANIFEST="${TEST_VARIANT_DIR}/manifest.csv"
+variant_of() { awk -F, -v m="$1" '$1 == m {print $2}' "$DIV_MANIFEST"; }
+DIV_SHAS=$(awk -F, 'NR > 1 {print $9}' "$DIV_MANIFEST" 2>/dev/null | sort -u | wc -l)
+DIV_IDS=$(awk -F, 'NR > 1 {print $2}' "$DIV_MANIFEST" 2>/dev/null | sort -u | wc -l)
+if [ "$DIV_SHAS" -eq 3 ] && [ "$DIV_IDS" -eq 3 ]; then
+    log_success "3 pool members, 3 distinct variant IDs and SHA-256 hashes."
+else
+    log_error "Expected 3 distinct variants, got ${DIV_IDS} variant IDs and ${DIV_SHAS} hashes!"
+    DIV_PASS=false
+fi
+
+cp "${TEST_BIN_DIR}/ingestion" "${TEST_TMP_DIR}/ingestion_copy"
+DIV_JSON=$("${TEST_BIN_DIR}/diversity_bench" -mode analyze -pairs-csv "${TEST_TMP_DIR}/diversity_pairs.csv" \
+    "baseline/a=${TEST_BIN_DIR}/ingestion" "baseline/b=${TEST_TMP_DIR}/ingestion_copy" \
+    "variant/p1=${TEST_VARIANT_DIR}/ingestion-p1" "variant/p2=${TEST_VARIANT_DIR}/ingestion-p2" \
+    "variant/p3=${TEST_VARIANT_DIR}/ingestion-p3" 2> "${TEST_TMP_DIR}/diversity_bench.log")
+SAME_BASE=$(echo "$DIV_JSON" | jq -r '.by_kind["baseline-baseline"].same_address_mean // empty' 2>/dev/null)
+SAME_VAR=$(echo "$DIV_JSON" | jq -r '.by_kind["variant-variant"].same_address_mean // empty' 2>/dev/null)
+ANY_VAR=$(echo "$DIV_JSON" | jq -r '.by_kind["variant-variant"].anywhere_mean // empty' 2>/dev/null)
+if [ -n "$SAME_BASE" ] && [ -n "$SAME_VAR" ] && awk -v b="$SAME_BASE" -v v="$SAME_VAR" 'BEGIN {exit !(b == 1 && v < 0.05)}'; then
+    log_success "ROP gadget survival at the same address: identical builds $(awk -v b="$SAME_BASE" 'BEGIN {printf "%.1f%%", 100 * b}'), between variants $(awk -v v="$SAME_VAR" 'BEGIN {printf "%.2f%%", 100 * v}') (gadget bytes found anywhere: $(awk -v a="$ANY_VAR" 'BEGIN {printf "%.1f%%", 100 * a}'))."
+else
+    log_error "Unexpected gadget survival (identical builds: ${SAME_BASE:-none}, variants: ${SAME_VAR:-none}); see ${TEST_TMP_DIR}/diversity_bench.log"
+    DIV_PASS=false
+fi
+
+PREV_VARIANT=$(mtd_active variant)
+PREV_IMAGE=$(mtd_active image)
+if [ "$PREV_VARIANT" != "$(variant_of "$(mtd_active member)")" ]; then
+    log_error "The active endpoint reports variant '${PREV_VARIANT}', not the variant of its member $(mtd_active member)!"
+    DIV_PASS=false
+fi
+for i in 1 2 3 4; do
+    ROT_JSON=$(mtd_api POST /rotate)
+    NEW_MEMBER=$(echo "$ROT_JSON" | jq -r '.rotation.new.member // empty' 2>/dev/null)
+    NEW_VARIANT=$(echo "$ROT_JSON" | jq -r '.rotation.new.variant // empty' 2>/dev/null)
+    NEW_IMAGE=$(echo "$ROT_JSON" | jq -r '.rotation.new.image // empty' 2>/dev/null)
+    NEW_URL=$(echo "$ROT_JSON" | jq -r '.rotation.new.url // empty' 2>/dev/null)
+    HEALTH_VARIANT=$(curl -s -m 2 "${NEW_URL}/health" | jq -r '.build_variant // empty' 2>/dev/null)
+    if [ -n "$NEW_VARIANT" ] && [ "$NEW_VARIANT" = "$(variant_of "$NEW_MEMBER")" ] && [ "$HEALTH_VARIANT" = "$NEW_VARIANT" ] && \
+       [ "$NEW_VARIANT" != "$PREV_VARIANT" ] && [ -n "$NEW_IMAGE" ] && [ "$NEW_IMAGE" != "$PREV_IMAGE" ]; then
+        log_success "Rotation ${i}: ${PREV_IMAGE}/${PREV_VARIANT} -> ${NEW_IMAGE}/${NEW_VARIANT} on ${NEW_MEMBER} (/health confirms the variant)."
+    else
+        log_error "Rotation ${i}: unexpected variant or image (member ${NEW_MEMBER:-none}, variant ${NEW_VARIANT:-none} vs manifest $(variant_of "$NEW_MEMBER"), /health ${HEALTH_VARIANT:-none}, image ${PREV_IMAGE:-none} -> ${NEW_IMAGE:-none})!"
+        DIV_PASS=false
+    fi
+    PREV_VARIANT="$NEW_VARIANT"
+    PREV_IMAGE="$NEW_IMAGE"
+done
+DIV_EVENTS=$(grep -c ' new_image=label-[ab] new_variant=v[0-9a-f]\{8\}$' "${TEST_TMP_DIR}/mtd_events.log" 2>/dev/null)
+if [ "${DIV_EVENTS:-0}" -ge 4 ]; then
+    log_success "${DIV_EVENTS} MTD_ROTATION events name the image and binary variant of the new endpoint (Wazuh fields new_image, new_variant)."
+else
+    log_error "MTD_ROTATION events lack new_image/new_variant (found ${DIV_EVENTS:-0})!"
+    DIV_PASS=false
+fi
+if [ "$DIV_PASS" != true ]; then
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("MTD: Build Diversification of the Gateway Pool")
+fi
+
 refresh_test_ingestion_url
 
 # ------------------------------------------------------------------------------
@@ -1976,7 +2067,7 @@ fi
 # 10.2 Evaluation smoke test: every benchmark of TODO section 5 in quick mode (tiny parameters,
 #      own isolated processes on ports 16xxx and 27xxx), into the test workspace so that the
 #      results/ of a full run (scripts/run_evaluation.sh) are never overwritten.
-log_info "10.2 Running the evaluation suite in quick mode (BFT, MTD, scalability, figures)..."
+log_info "10.2 Running the evaluation suite in quick mode (BFT, MTD, scalability, build diversification, figures)..."
 EVAL_RESULTS="${TEST_TMP_DIR}/eval_results"
 EVAL_OUT="${TEST_TMP_DIR}/evaluation.log"
 EVAL_PASS=true
@@ -2001,6 +2092,11 @@ declare -A EVAL_HEADERS=(
     [registry_scaleup]="services_registered_in_step,registrations_ok"
     [storage_baseline]="backend,n,concurrency,requests,committed,failed,throughput_rps"
     [mtd_registry_load]="clients,services,ttl_s,rotation_interval_s,offered_lookup_rps"
+    [diversity_build]="kind,name,variant,method,strip,noinline,padding_bytes,size_bytes,build_secs"
+    [diversity_binaries]="label,kind,size_bytes,text_bytes,gadgets,distinct_gadgets,sha256"
+    [diversity_pairs]="a,b,kind_a,kind_b,identical_sha256,gadgets_a,same_address,anywhere,same_address_rate,anywhere_rate"
+    [diversity_startup]="label,rep,startup_ms"
+    [diversity_rotation]="config,seq,duration_ms,member,image,variant,variant_changed,image_changed"
 )
 for name in "${!EVAL_HEADERS[@]}"; do
     f="${EVAL_RESULTS}/csv/${name}.csv"
@@ -2032,14 +2128,24 @@ if [ -f "${EVAL_RESULTS}/csv/bft_scalability.csv" ]; then
     fi
 fi
 for fig in bft_effectiveness bft_effectiveness_timeline bft_scalability bft_messages bft_latency_cdf storage_baseline \
-           mtd_attack_reach mtd_staleness mtd_one_shot_timeline mtd_cost mtd_rotation_impact mtd_registry_load; do
+           mtd_attack_reach mtd_staleness mtd_one_shot_timeline mtd_cost mtd_rotation_impact mtd_registry_load \
+           diversity_gadgets diversity_cost; do
     if [ ! -s "${EVAL_RESULTS}/figures/${fig}.pdf" ] || [ ! -s "${EVAL_RESULTS}/figures/${fig}.png" ]; then
         log_error "Evaluation figure ${fig} (PDF and PNG) was not produced!"
         EVAL_PASS=false
     fi
 done
+if [ -f "${EVAL_RESULTS}/csv/diversity_pairs.csv" ]; then
+    DIV_SAME=$(awk -F, 'NR > 1 && $3 == "native" && $4 == "native" {s += $9; n++} END {if (n) printf "%.4f", s / n; else print "none"}' "${EVAL_RESULTS}/csv/diversity_pairs.csv")
+    if [ "$DIV_SAME" != "none" ] && awk -v v="$DIV_SAME" 'BEGIN {exit !(v < 0.05)}'; then
+        log_success "Evaluation: Go-native ingestion variants share $(awk -v v="$DIV_SAME" 'BEGIN {printf "%.2f%%", 100 * v}') of their ROP gadgets at the same address (identical builds: 100%)."
+    else
+        log_error "Evaluation: unexpected gadget survival between Go-native variants (${DIV_SAME})!"
+        EVAL_PASS=false
+    fi
+fi
 if [ "$EVAL_PASS" = true ]; then
-    log_success "Evaluation: all 9 CSV files and 12 figures produced (run scripts/run_evaluation.sh for the full measurements)."
+    log_success "Evaluation: all 14 CSV files and 14 figures produced (run scripts/run_evaluation.sh for the full measurements)."
 else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Evaluation Suite (quick mode)")

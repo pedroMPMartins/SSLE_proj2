@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""SSLE Project 2: figures and derived CSVs of the evaluation (TODO section 5).
+"""SSLE Project 2: figures and derived CSVs of the evaluation (TODO sections 5 and 9).
 
-Reads the CSV files written by run_bft_benchmark.sh, run_mtd_benchmark.sh and
-run_scalability_benchmark.sh from <results>/csv, derives
+Reads the CSV files written by run_bft_benchmark.sh, run_mtd_benchmark.sh,
+run_scalability_benchmark.sh, run_diversity_benchmark.sh and (on the Incus VM)
+run_diversity_incus_benchmark.sh from <results>/csv, derives
 
   csv/mtd_staleness.csv        probability that an address found by reconnaissance at time t
                                still reaches the gateway at t + age (from the rotation logs)
@@ -570,6 +571,151 @@ def registry_load(csvdir, figdir):
     save(fig, figdir, "mtd_registry_load")
 
 
+# ---------------------------------------------------------------------------
+# Build diversification (TODO section 9, docs/design_mtd.md section 13)
+# ---------------------------------------------------------------------------
+
+# Colors follow the build kind in every diversification figure (fixed slots, never cycled)
+KIND_ORDER = ["baseline", "native", "garble"]
+KIND_COLOR = {"baseline": SERIES[0], "native": SERIES[1], "garble": SERIES[2]}
+KIND_LABEL = {"baseline": "ordinary build", "native": "Go-native variant", "garble": "garble variant"}
+
+
+def pair_label(key):
+    a, _, b = key.partition("-")
+    names = {"baseline": "ordinary", "native": "Go-native", "garble": "garble"}
+    return f"{names.get(a, a)}\nvs {names.get(b, b)}"
+
+
+def diversity_gadgets(csvdir, figdir):
+    rows = read_csv(os.path.join(csvdir, "diversity_pairs.csv"))
+    if not rows:
+        return warn("diversity_pairs.csv missing: skipping the gadget survival figure")
+    groups = defaultdict(lambda: {"same": [], "any": []})
+    for r in rows:
+        ka, kb = sorted([r["kind_a"], r["kind_b"]], key=lambda k: KIND_ORDER.index(k) if k in KIND_ORDER else 9)
+        g = groups[f"{ka}-{kb}"]
+        g["same"].append(num(r["same_address_rate"]))
+        g["any"].append(num(r["anywhere_rate"]))
+    order = [f"{a}-{b}" for i, a in enumerate(KIND_ORDER) for b in KIND_ORDER[i:] if f"{a}-{b}" in groups]
+    fig, ax = plt.subplots(figsize=(7.2, 3.3))
+    width = 0.36
+    xs = range(len(order))
+    for j, (key, lab) in enumerate([("same", "same bytes at the same address (exploit keeps working)"),
+                                    ("any", "same bytes anywhere (code reusable once addresses leak)")]):
+        vals = [statistics.mean(groups[k][key]) for k in order]
+        pos = [x + (j - 0.5) * (width + 0.04) for x in xs]
+        bars = ax.bar(pos, vals, width=width, color=SERIES[j], label=lab, edgecolor="white", linewidth=1)
+        for b, v in zip(bars, vals):
+            text = "<0.1%" if 0 < v < 0.001 else f"{100 * v:.3g}%"
+            ax.annotate(text, (b.get_x() + b.get_width() / 2, v), xytext=(0, 2),
+                        textcoords="offset points", ha="center", va="bottom", fontsize=7, color=TEXT)
+    ax.set_xticks(list(xs))
+    ax.set_xticklabels([pair_label(k) + f"\n({len(groups[k]['same'])} pair{'s' if len(groups[k]['same']) > 1 else ''})" for k in order], fontsize=7.5)
+    ax.set_ylim(0, 1.12)
+    ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    ax.set_ylabel("ROP gadgets of the first build surviving")
+    ax.set_title("Gadget survival between ingestion builds (8-byte gadgets ending in ret)", loc="left")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.32), ncol=1)
+    save(fig, figdir, "diversity_gadgets")
+
+
+def strip(ax, groups, labels, colors, cold_first=False):
+    """One dot per measurement and a horizontal median bar per group. With cold_first, the
+    first measurement of each group (a build with a cold cache) is drawn hollow, labeled, and
+    left out of the median when the group has warm measurements."""
+    for i, (vals, color) in enumerate(zip(groups, colors)):
+        if not vals:
+            continue
+        if cold_first:
+            ax.scatter([i], vals[:1], s=22, facecolors="white", edgecolors=color, linewidths=1.4, zorder=3)
+            ax.annotate("cold", (i, vals[0]), xytext=(-5, 0), textcoords="offset points", ha="right",
+                        va="center", fontsize=6.5, color=TEXT_2)
+            if len(vals) > 1:
+                vals = vals[1:]
+            else:
+                continue
+        n = len(vals)
+        offs = [((k % 7) - 3) * 0.045 for k in range(n)]
+        ax.scatter([i + o for o in offs], vals, s=16, color=color, alpha=0.8, linewidths=0, zorder=3)
+        med = statistics.median(vals)
+        ax.plot([i - 0.28, i + 0.28], [med, med], color=TEXT, linewidth=1.4, zorder=4)
+        ax.annotate(f"{med:.3g}", (i + 0.3, med), xytext=(2, 0), textcoords="offset points",
+                    va="center", fontsize=7, color=TEXT)
+    ax.set_xticks(range(len(labels)))
+    ax.set_xticklabels(labels, fontsize=7.5)
+    ax.set_xlim(-0.6, len(labels) - 0.2)
+    top = max((max(v) for v in groups if v), default=1) or 1
+    ax.set_ylim(0, top * 1.18)
+
+
+def diversity_cost(csvdir, figdir):
+    build = read_csv(os.path.join(csvdir, "diversity_build.csv"))
+    startup = read_csv(os.path.join(csvdir, "diversity_startup.csv"))
+    rot = read_csv(os.path.join(csvdir, "diversity_rotation.csv"))
+    if not build or not startup or not rot:
+        return warn("diversity_build/startup/rotation.csv missing: skipping the diversification cost figure")
+    kinds = [k for k in KIND_ORDER if any(r["kind"] == k for r in build)]
+    fig, axes = plt.subplots(1, 4, figsize=(13, 3.3), gridspec_kw={"wspace": 0.42})
+    strip(axes[0], [[num(r["build_secs"]) for r in build if r["kind"] == k] for k in kinds],
+          [KIND_LABEL[k].replace(" ", "\n", 1) for k in kinds], [KIND_COLOR[k] for k in kinds], cold_first=True)
+    axes[0].set_ylabel("build time (s)")
+    axes[0].set_title("Build time", loc="left")
+    strip(axes[1], [[num(r["size_bytes"]) / 1048576 for r in build if r["kind"] == k] for k in kinds],
+          [KIND_LABEL[k].replace(" ", "\n", 1) for k in kinds], [KIND_COLOR[k] for k in kinds])
+    axes[1].set_ylabel("binary size (MiB)")
+    axes[1].set_title("Size", loc="left")
+    strip(axes[2], [[num(r["startup_ms"]) for r in startup if r["label"].split("/")[0] == k] for k in kinds],
+          [KIND_LABEL[k].replace(" ", "\n", 1) for k in kinds], [KIND_COLOR[k] for k in kinds])
+    axes[2].set_ylabel("start-up until /health (ms)")
+    axes[2].set_title("Start-up", loc="left")
+    configs = [("identical", "identical\nbinaries", KIND_COLOR["baseline"]),
+               ("diversified", "variant per\nmember", KIND_COLOR["native"])]
+    strip(axes[3], [[num(r["duration_ms"]) for r in rot if r["config"] == c] for c, _, _ in configs],
+          [lab for _, lab, _ in configs], [col for _, _, col in configs])
+    axes[3].set_ylabel("rotation time (ms)")
+    axes[3].set_title("MTD rotation", loc="left")
+    save(fig, figdir, "diversity_cost")
+
+
+def diversity_incus(csvdir, figdir):
+    rows = read_csv(os.path.join(csvdir, "diversity_incus.csv"))
+    if not rows:
+        return print("[INFO] diversity_incus.csv not found (run scripts/run_diversity_incus_benchmark.sh on the Incus VM): skipping its figure")
+    images = list(dict.fromkeys(r["image"] for r in rows))
+    phases = [("launch_s", "container launch (warm image)"), ("push_s", "binary push"), ("start_s", "start until /health")]
+    fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.3), gridspec_kw={"wspace": 0.35, "width_ratios": [2, 1]})
+    width = 0.8 / len(phases)
+    for j, (col, lab) in enumerate(phases):
+        vals = []
+        for img in images:
+            vs = [num(r[col]) for r in rows if r["image"] == img and r.get("first_launch") != "yes"]
+            vs = vs or [num(r[col]) for r in rows if r["image"] == img]
+            vals.append(statistics.median(vs) if vs else 0)
+        pos = [i + (j - (len(phases) - 1) / 2) * width for i in range(len(images))]
+        bars = axes[0].bar(pos, vals, width=width * 0.92, color=SERIES[j], label=lab)
+        for b, v in zip(bars, vals):
+            axes[0].annotate(f"{v:.2f}", (b.get_x() + b.get_width() / 2, v), xytext=(0, 2),
+                             textcoords="offset points", ha="center", fontsize=7, color=TEXT)
+    axes[0].set_xticks(range(len(images)))
+    axes[0].set_xticklabels(images)
+    axes[0].set_ylabel("median time (s)")
+    axes[0].set_title("Deploying a pool member per base image", loc="left")
+    axes[0].legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=3, fontsize=7)
+    axes[0].set_ylim(0, axes[0].get_ylim()[1] * 1.12)
+    disk = [statistics.median([num(r["rootfs_mib"]) for r in rows if r["image"] == img]) for img in images]
+    bars = axes[1].bar(range(len(images)), disk, width=0.5, color=TEXT_2)
+    for b, v in zip(bars, disk):
+        axes[1].annotate(f"{v:.0f}", (b.get_x() + b.get_width() / 2, v), xytext=(0, 2),
+                         textcoords="offset points", ha="center", fontsize=7, color=TEXT)
+    axes[1].set_xticks(range(len(images)))
+    axes[1].set_xticklabels(images)
+    axes[1].set_ylim(0, max(disk + [1]) * 1.12)
+    axes[1].set_ylabel("root file system (MiB)")
+    axes[1].set_title("Disk per member", loc="left")
+    save(fig, figdir, "diversity_incus")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--results", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results"))
@@ -585,6 +731,9 @@ def main():
     storage_baseline(csvdir, figdir)
     mtd_figures(csvdir, figdir)
     registry_load(csvdir, figdir)
+    diversity_gadgets(csvdir, figdir)
+    diversity_cost(csvdir, figdir)
+    diversity_incus(csvdir, figdir)
     return 0
 
 

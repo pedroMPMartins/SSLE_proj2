@@ -45,6 +45,11 @@ type Config struct {
 	HealthTimeout    time.Duration // how long a new instance has to report UP (default 10 s)
 	MaxAttempts      int           // targets tried per rotation (default 3)
 
+	// Images labels the base image of each pool member (build diversification, docs/design_mtd.md
+	// section 13). When set, a rotation moves the gateway to a member with another image
+	// whenever the pool has one, so consecutive endpoints also differ in their userland.
+	Images map[string]string
+
 	Token      string   // bearer token for the trigger, rotate, status and sd endpoints
 	WazuhRules []string // rule IDs accepted by /trigger/wazuh (default DefaultWazuhRules)
 
@@ -59,6 +64,8 @@ type EndpointInfo struct {
 	URL       string    `json:"url"`
 	Member    string    `json:"member"`
 	FQSN      string    `json:"fqsn"`
+	Image     string    `json:"image,omitempty"`   // base image label of the member (Config.Images)
+	Variant   string    `json:"variant,omitempty"` // build variant reported by the instance's /health
 	StartedAt time.Time `json:"started_at"`
 }
 
@@ -181,7 +188,8 @@ func randomID() string {
 	return hex.EncodeToString(b)
 }
 
-// pickTarget chooses a pool member and port different from the current ones.
+// pickTarget chooses a pool member and port different from the current ones. With image
+// labels (Config.Images) it prefers the members whose image differs from the current one.
 func (c *Controller) pickTarget(old *Instance) (string, int) {
 	members := c.cfg.Backend.Members()
 	candidates := members
@@ -190,6 +198,17 @@ func (c *Controller) pickTarget(old *Instance) (string, int) {
 		for _, m := range members {
 			if m != old.Member {
 				candidates = append(candidates, m)
+			}
+		}
+		if len(c.cfg.Images) > 0 {
+			var otherImage []string
+			for _, m := range candidates {
+				if c.cfg.Images[m] != c.cfg.Images[old.Member] {
+					otherImage = append(otherImage, m)
+				}
+			}
+			if len(otherImage) > 0 {
+				candidates = otherImage
 			}
 		}
 	}
@@ -202,7 +221,8 @@ func (c *Controller) pickTarget(old *Instance) (string, int) {
 	return member, port
 }
 
-// waitHealthy polls /health until the new instance reports UP with its own service ID.
+// waitHealthy polls /health until the new instance reports UP with its own service ID, and
+// records the build variant it reports.
 func (c *Controller) waitHealthy(inst *Instance) error {
 	deadline := time.Now().Add(c.cfg.HealthTimeout)
 	var lastErr error
@@ -210,12 +230,14 @@ func (c *Controller) waitHealthy(inst *Instance) error {
 		resp, err := c.cfg.HTTPClient.Get(inst.URL + "/health")
 		if err == nil {
 			var h struct {
-				Status    string `json:"status"`
-				ServiceID string `json:"service_id"`
+				Status       string `json:"status"`
+				ServiceID    string `json:"service_id"`
+				BuildVariant string `json:"build_variant"`
 			}
 			decErr := json.NewDecoder(resp.Body).Decode(&h)
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK && decErr == nil && h.Status == "UP" && h.ServiceID == inst.ServiceID {
+				inst.Variant = h.BuildVariant
 				return nil
 			}
 			lastErr = fmt.Errorf("health check returned status %d (service_id %q)", resp.StatusCode, h.ServiceID)
@@ -314,7 +336,8 @@ func (c *Controller) rotateLocked(trigger, reason string) (*Rotation, error) {
 		}
 	}
 
-	newInfo := &EndpointInfo{ServiceID: inst.ServiceID, URL: inst.URL, Member: inst.Member, FQSN: fqsn, StartedAt: inst.StartedAt}
+	newInfo := &EndpointInfo{ServiceID: inst.ServiceID, URL: inst.URL, Member: inst.Member, FQSN: fqsn,
+		Image: c.cfg.Images[inst.Member], Variant: inst.Variant, StartedAt: inst.StartedAt}
 	duration := time.Since(start)
 
 	c.mu.Lock()
@@ -359,8 +382,9 @@ func (c *Controller) rotateLocked(trigger, reason string) (*Rotation, error) {
 	if oldInfo != nil {
 		oldURL, oldFQSN = oldInfo.URL, oldInfo.FQSN
 	}
-	c.event("MTD_ROTATION seq=%d trigger=%s reason=%q old=%s old_fqsn=%s new=%s new_fqsn=%s duration_ms=%d attempts=%d",
-		rot.Seq, trigger, reason, oldURL, oldFQSN, inst.URL, fqsn, rot.DurationMs, attempts)
+	newImage, newVariant := orDefault(newInfo.Image, "none"), orDefault(newInfo.Variant, "unknown")
+	c.event("MTD_ROTATION seq=%d trigger=%s reason=%q old=%s old_fqsn=%s new=%s new_fqsn=%s duration_ms=%d attempts=%d new_image=%s new_variant=%s",
+		rot.Seq, trigger, reason, oldURL, oldFQSN, inst.URL, fqsn, rot.DurationMs, attempts, newImage, newVariant)
 
 	// Any rotation resets the proactive timer.
 	select {
@@ -552,6 +576,13 @@ func (c *Controller) isActiveTarget(member, hostPort string) bool {
 		return member == c.active.Member
 	}
 	return hostPort == fmt.Sprintf("%s:%d", c.active.Host, c.active.Port)
+}
+
+func orDefault(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
 }
 
 func (c *Controller) isPoolMember(name string) bool {

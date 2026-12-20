@@ -20,6 +20,7 @@ type Instance struct {
 	Port       int
 	URL        string
 	LogicalEnv string
+	Variant    string // build variant reported by /health (set by the controller)
 	StartedAt  time.Time
 
 	handle any // backend-specific state

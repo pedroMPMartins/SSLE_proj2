@@ -333,7 +333,7 @@
     <if_sid>100300</if_sid>
     <field name="mtd_event" type="pcre2">^MTD_ROTATION$</field>
     <field name="mtd_trigger" type="pcre2">^(?:initial|proactive|manual)$</field>
-    <description>SSLE MTD: ingestion gateway moved to $(new_endpoint) ($(mtd_trigger) rotation)</description>
+    <description>SSLE MTD: ingestion gateway moved to $(new_endpoint) ($(mtd_trigger) rotation, image $(new_image), build $(new_variant))</description>
     <group>rotation</group>
   </rule>
 
@@ -342,7 +342,7 @@
     <if_sid>100300</if_sid>
     <field name="mtd_event" type="pcre2">^MTD_ROTATION$</field>
     <field name="mtd_trigger" type="pcre2">^(?:prometheus|wazuh)$</field>
-    <description>SSLE SIEM Alert: Ingestion gateway moved from $(old_endpoint) to $(new_endpoint) after a $(mtd_trigger) detection</description>
+    <description>SSLE SIEM Alert: Ingestion gateway moved from $(old_endpoint) to $(new_endpoint) (image $(new_image), build $(new_variant)) after a $(mtd_trigger) detection</description>
     <group>rotation,reactive</group>
   </rule>
 

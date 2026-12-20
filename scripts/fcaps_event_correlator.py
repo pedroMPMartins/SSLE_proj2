@@ -459,7 +459,8 @@ def correlate_mtd(mtd, access_root_cause):
         incidents.append({
             "type": "MTD_REACTIVE_ROTATION",
             "category": "Fault 2: attack detected on the gateway, endpoint moved (MTD mitigation)",
-            "rotations": [{"trigger": ev.get("trigger"), "reason": ev.get("reason"), "old": ev.get("old"), "new": ev.get("new")} for ev in reactive[-5:]],
+            "rotations": [{"trigger": ev.get("trigger"), "reason": ev.get("reason"), "old": ev.get("old"), "new": ev.get("new"),
+                           "new_image": ev.get("new_image"), "new_variant": ev.get("new_variant")} for ev in reactive[-5:]],
             "linked_root_cause": access_root_cause if access_root_cause not in ("UNKNOWN", "NOMINAL_HEALTHY") else None,
             "evidence_count": len(reactive),
             "evidence": [ev["_line"] for ev in reactive[-2:]],

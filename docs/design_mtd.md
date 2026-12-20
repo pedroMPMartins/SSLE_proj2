@@ -217,7 +217,7 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
 
 ## 10. Left out (limitations and future work)
 
-- **Build diversification** (randomized binaries, alternating base images). Only the network endpoint moves; this is listed as an optional bonus at the end of `TODO.md`.
+- **Build diversification** was first left out (only the network endpoint moved) and was then added as `TODO.md` section 9; see section 13. What it still leaves out is listed there.
 - **Detecting stale reconnaissance** (hits on retired endpoints). Left out to keep the design simple: a retired endpoint is a closed port, so a scan of it leaves no log. Only alerts that still name a retired endpoint are visible (rule 100306). Tracked in `TODO.md` section 10.
 - **Fast re-scanning.** An attacker who re-scans faster than `T` still finds the gateway; MTD raises the attacker's cost but does not eliminate it.
 - **Single active instance.** With one active instance, the controller and the pool are availability bottlenecks. Several active instances behind discovery would be the next step.
@@ -279,3 +279,63 @@ Choices made while implementing the design, where it left room or where the code
 - **Registry load** (`scripts/run_scalability_benchmark.sh` section 4, `cmd/mtd_bench -mode registry-load`). `C = 10, 100, 1000, 5000` sensors each resolve the gateway once per TTL (8 s), and `S = 1, 10, 50` rotating services are re-registered every 30 s (signed register, then signed deregister, as the controller does). The output is the offered load (model `C/TTL + 2S/T` requests per second) against the achieved rate, lookup latency, errors and registry CPU.
 - **Storage on tmpfs.** The BFT storage behind the gateway keeps its databases on tmpfs, as in the BFT evaluation (`docs/design_bft.md` section 12), so that slow disk syncs on the shared host do not show up as a cost of rotations.
 - **Rate limiting is off** in these runs: attackers and sensors all come from 127.0.0.1, so a shared per-IP token bucket would mix attack and legitimate traffic. The other Project 1 defenses (HMAC, Shellshock filter, input validation) stay on, so unsigned attack requests are answered with 401 and never reach the storage.
+
+
+## 13. Build diversification (TODO section 9)
+
+Sections 1 to 12 move only the network endpoint. An attacker who rescans finds the new endpoint, and if their exploit works against the code or the userland of one gateway instance, it works against every instance after it, because they are all identical. Build diversification makes the instances different: consecutive endpoints run a different ingestion binary on a different base image, so an exploit tuned to one instance has to be redone after a rotation.
+
+### 13.1 What differs between pool members
+
+- **Binary.** `scripts/build_ingestion_variants.sh` builds one ingestion variant per pool member. The ingestion binary is a static, non-PIE Go executable: its code is loaded at fixed virtual addresses, with no ASLR, so an exploit can hard-code the addresses of the code snippets it chains together (ROP gadgets). Each variant has:
+  - a random function layout (`-ldflags=-randlayout=<seed>`): the Go linker shuffles every function of the program, runtime included, so every gadget moves;
+  - random filler of random length (0 to 16 KiB) in the read-only data (`-X main.buildPadding`), which moves the data that follows it;
+  - a random choice of flags: symbol table stripped or not (`-s -w`), inlining on or off (`-gcflags=all=-l`, which changes the code itself);
+  - its own build ID and variant ID (`-buildid`, `-X main.buildVariant`), reported in `/health` as `build_variant`;
+  - optionally, garble obfuscation with a random seed on top of the above (section 13.2).
+- **Base image.** `deploy.sh` launches the pool members on alternating images (`MTD_POOL_IMAGES`, default `images:ubuntu/22.04,images:debian/12`): with the default pool of 3, `p1` and `p3` run Ubuntu 22.04 and `p2` runs Debian 12. The gateway binary is static, so the userland does not change the gateway's own code, but it changes everything around it that an attacker who gets a foothold, or an exploit of the system software, depends on: bash, glibc, OpenSSL, systemd and the package set.
+- **Rotation.** The controller knows the image of each member (`MTD_POOL_IMAGES` labels, which `deploy.sh` reads from `/etc/os-release` of each container). A rotation moves the gateway to a member with another image whenever the pool has one, and always to another member, so both the binary and the userland change on every rotation. With two images this makes the image sequence alternate.
+- **Visibility.** The controller reads the variant from the new instance's `/health`. `/status` shows the image and variant of the active and draining endpoints and the image of every member (`pool_images`). `MTD_ROTATION` events end with `new_image=` and `new_variant=`, which the Wazuh decoder extracts and rules 100301 and 100302 print, and the FCAPS correlator includes them in reactive rotation incidents.
+
+### 13.2 garble
+
+[garble](https://github.com/burrowers/garble) replaces symbol names and package paths and changes the code further. It is optional because it is an external tool: `--garble auto` (the default in `deploy.sh`, `test_runner.sh` and the evaluation) uses it when it is on `PATH` and can build, and otherwise warns and builds Go-native variants. Two constraints showed up:
+
+- each garble release supports a narrow range of Go versions (v0.15.0 is the last one that supports Go 1.25);
+- garble patches the linker sources of the toolchain at build time, which it refuses to do when the toolchain sits in the module cache (as with a toolchain downloaded through `GOTOOLCHAIN`). It needs a Go installation outside the module cache (`GOTOOLCHAIN=local`).
+
+### 13.3 Implementation decisions
+
+- **One variant per member, built at deploy time**, not one per rotation. The controller always moves the gateway to another member, so consecutive endpoints always differ, and a rotation costs no build time. The trade-off: with a pool of `N` members only `N` variants exist, and an attacker who keeps every exploit for all of them can wait for the gateway to come back to a member they know. A fresh build per rotation would remove that, at the cost of build time on every rotation (section 13.4) and of a Go toolchain next to the controller.
+- **Seeds.** Every choice of a variant (layout seed, flags, padding, garble seed) comes from 16 bytes of `/dev/urandom`. `bin/ingestion_variants/manifest.csv` records them with the size, SHA-256 and build time of each variant.
+- **Local backend.** `MTD_INGESTION_VARIANT_DIR` makes the local backend run `ingestion-<member>` from that directory (`run.sh` and `test_runner.sh`). Local processes have no base image; `test_runner.sh` and the evaluation use emulated labels (`label-a`, `label-b`) to exercise the image alternation.
+- **Switch.** `MTD_DIVERSIFY=false` (`deploy.sh`, `run.sh`) puts every member on `BASE_IMAGE` with the same ordinary build, to compare with the undiversified pool.
+- **Debian pool members.** The Debian image does not ship `python3`, which the Wazuh agent setup uses to edit `ossec.conf`, so `deploy.sh` installs it with the other agent packages.
+
+### 13.4 Evaluation
+
+`scripts/run_diversity_benchmark.sh` (part of `scripts/run_evaluation.sh`) measures on one host:
+
+- **Diversity: ROP gadget survival** (`cmd/diversity_bench`, `internal/diversity`). A gadget is approximated as the 8 bytes that end in a `ret` (0xc3) anywhere in `.text`, including unintended returns inside other instructions, as gadget finders count them. For every pair of builds A and B:
+  - *same-address survival*: the share of A's gadgets found with the same bytes at the same virtual address in B. An exploit built against A keeps working on B only through these.
+  - *anywhere survival*: the share found with the same bytes anywhere in B. This shows how much code content the builds share, which an attacker could reuse only after learning the new addresses.
+- **Build cost**: build time (with a fresh build cache, so the first build of each kind is cold) and binary size of ordinary builds, Go-native variants and garble variants.
+- **Deploy cost**: start-up time of each binary until `/health` answers, and the rotation time of the controller with identical binaries against one variant per member.
+
+Results of the full run on the development laptop (6 Go-native and 3 garble variants, `results/csv/diversity_*.csv`, figures `diversity_gadgets` and `diversity_cost`):
+
+- Same-address gadget survival is 100% between two ordinary builds (Go builds are reproducible: same hash) and at most 0.04% for any pair of builds that differ (below 0.01% on average for each kind of pair). Anywhere survival stays at 70 to 88% per pair.
+- A cold build takes about 35 s. With a warm cache a Go-native variant takes about 0.9 s, because only the link step differs, while a garble variant takes 54 to 66 s, because garble rebuilds every package with the new seed.
+- Go-native variants are 9.8 to 14.7 MiB and garble variants 13.1 MiB, against 14.6 MiB for an ordinary build. Stripped variants are the smallest.
+- Median start-up until `/health` is 6.4 ms for an ordinary build, 9.2 ms for Go-native variants and 10.9 ms for garble variants.
+- Rotation time is the same, 107 ms on average, with identical binaries and with one variant per member. Every diversified rotation changed both the binary and the image label.
+
+The base image half needs Incus: `scripts/run_diversity_incus_benchmark.sh`, run on the VM, measures for each image the container launch, binary push and start-up times, the root file system size and package count, and records the userland versions that differ (bash, glibc, OpenSSL, systemd). Its CSV files feed the `diversity_incus` figure.
+
+### 13.5 Limitations
+
+- **Same source, same logic.** The variants are built from the same source. A logic flaw in the gateway (a missing check, a bad parser) works on every variant; diversification only stops exploits that depend on the memory layout or on the exact code bytes. In a memory-safe language like Go, those exploits need a memory-safety bug first (unsafe code, cgo or a runtime bug), so the gain is defense in depth rather than protection against the likely attacks.
+- **Shared content.** A layout shuffle moves the code but keeps most of its bytes: about 83% of the gadgets of a Go-native variant exist somewhere in another one. An attacker who can leak one code address can rebuild a gadget chain. garble did not lower this in the measured run (about 85% between garble variants), because it renames symbols and paths but leaves most of the compiled code, the Go runtime above all, the same.
+- **Few variants.** As noted in section 13.3, a pool of `N` members has `N` variants and two userlands, and the controller's alternation makes the next image predictable.
+- **Cost.** Building the variants costs one cold build plus about a second per Go-native variant, or about a minute per garble variant. The variants start more slowly than an ordinary build (median 6 to 17 ms against 6.3 ms in the measured run), and the build flags do not explain the spread, which is probably due to the random layout spreading the start-up code over more pages. This does not show in the rotation time, which the controller's 100 ms health polling dominates. Run-time throughput of the variants was not measured. Each image in the pool must also be patched and hardened separately.
+

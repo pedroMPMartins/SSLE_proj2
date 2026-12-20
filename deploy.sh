@@ -41,6 +41,12 @@ MTD_OVERLAP_SECS="${MTD_OVERLAP_SECS:-10}"
 MTD_DRAIN_SECS="${MTD_DRAIN_SECS:-5}"
 MTD_REACTIVE_COOLDOWN_SECS="${MTD_REACTIVE_COOLDOWN_SECS:-15}"
 
+# Build diversification of the ingestion pool (docs/design_mtd.md section 13): the pool members
+# alternate base images and each runs its own ingestion binary variant
+MTD_DIVERSIFY="${MTD_DIVERSIFY:-true}"
+MTD_POOL_IMAGES="${MTD_POOL_IMAGES:-images:ubuntu/22.04,images:debian/12}"
+VARIANT_GARBLE="${VARIANT_GARBLE:-auto}"
+
 DEPLOY_MONITORING=true
 DEPLOY_WAZUH=true
 
@@ -67,6 +73,9 @@ for arg in "$@"; do
             echo -e "  MTD_INTERVAL_SECS   Proactive MTD rotation period T, 0 disables it (default: 60)"
             echo -e "  MTD_JITTER_SECS     Proactive rotation jitter J (default: 20)"
             echo -e "  MTD_STATE_DIR       Host directory for the controller key, token, PID and logs (default: ./.mtd_state)"
+            echo -e "  MTD_DIVERSIFY       Build diversification of the ingestion pool: alternating images and one binary variant per member (default: true)"
+            echo -e "  MTD_POOL_IMAGES     Comma-separated images the pool members alternate (default: images:ubuntu/22.04,images:debian/12)"
+            echo -e "  VARIANT_GARBLE      Obfuscate the binary variants with garble: auto, on or off (default: auto, used when installed)"
             exit 0
             ;;
     esac
@@ -175,6 +184,17 @@ for i in $(seq 1 "$MTD_POOL_SIZE"); do
 done
 INGESTION_POOL_LIST=$(IFS=,; echo "${INGESTION_POOL[*]}")
 
+# Build diversification: member i gets image i mod k of MTD_POOL_IMAGES (all BASE_IMAGE when off)
+declare -A MEMBER_IMAGE
+IFS=',' read -r -a POOL_IMAGE_CHOICES <<< "$MTD_POOL_IMAGES"
+for idx in "${!INGESTION_POOL[@]}"; do
+    if [ "$MTD_DIVERSIFY" = true ] && [ "${#POOL_IMAGE_CHOICES[@]}" -gt 0 ]; then
+        MEMBER_IMAGE["${INGESTION_POOL[$idx]}"]="${POOL_IMAGE_CHOICES[$((idx % ${#POOL_IMAGE_CHOICES[@]}))]}"
+    else
+        MEMBER_IMAGE["${INGESTION_POOL[$idx]}"]="$BASE_IMAGE"
+    fi
+done
+
 # Stop a controller left over from a previous deployment before replacing its key
 MTD_PID_FILE="${MTD_STATE_DIR}/mtd_controller.pid"
 if [ -f "$MTD_PID_FILE" ] && kill -0 "$(cat "$MTD_PID_FILE")" 2>/dev/null; then
@@ -193,6 +213,25 @@ MTD_TRIGGER_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 log_success "MTD controller keypair and bearer token stored in ${MTD_STATE_DIR} (mode 0700)."
 
 # ------------------------------------------------------------------------------
+# Step 1c: Build Diversification of the Ingestion Pool (one binary variant per member)
+# ------------------------------------------------------------------------------
+log_banner "Step 1c: Building One Ingestion Binary Variant per Pool Member"
+VARIANT_DIR="bin/ingestion_variants"
+if [ "$MTD_DIVERSIFY" = true ]; then
+    log_info "Diversified builds (random function layout, padding and flags; garble: ${VARIANT_GARBLE}) for ${INGESTION_POOL_LIST}..."
+    VARIANT_ARGS=(--garble "$VARIANT_GARBLE")
+else
+    log_info "MTD_DIVERSIFY=false: every pool member gets the same ordinary build."
+    VARIANT_ARGS=(--identical)
+fi
+if ! scripts/build_ingestion_variants.sh -o "$VARIANT_DIR" -m "$INGESTION_POOL_LIST" "${VARIANT_ARGS[@]}"; then
+    log_error "Failed to build the ingestion variants."
+    exit 1
+fi
+awk -F, 'NR > 1 {printf "   %-20s variant %-10s %-9s %9.1f MiB  built in %6s s\n", $1, $2, $3, $8 / 1048576, $10}' "${VARIANT_DIR}/manifest.csv"
+log_success "Ingestion variants ready in ${VARIANT_DIR} (manifest: ${VARIANT_DIR}/manifest.csv)."
+
+# ------------------------------------------------------------------------------
 # Step 2: Launch SOA Microservice Containers
 # ------------------------------------------------------------------------------
 log_banner "Step 2: Launching Incus Microservice Containers"
@@ -207,16 +246,35 @@ CORE_SERVICES=(
 )
 
 for svc in "${CORE_SERVICES[@]}"; do
+    svc_image="${MEMBER_IMAGE[$svc]:-$BASE_IMAGE}"
     if incus info "$svc" &>/dev/null; then
         log_info "Container '${svc}' already exists. Skipping launch."
     else
-        log_info "Launching container '${svc}' using image '${BASE_IMAGE}'..."
-        incus launch "$BASE_IMAGE" "$svc"
+        log_info "Launching container '${svc}' using image '${svc_image}'..."
+        incus launch "$svc_image" "$svc"
     fi
 done
 
 log_info "Waiting 6 seconds for container network initialization..."
 sleep 6
+
+# The controller labels each member with the userland it really runs (ID-VERSION_ID from
+# /etc/os-release, e.g. ubuntu-22.04 or debian-12), also for reused containers.
+image_label() { # images:ubuntu/22.04 -> ubuntu-22.04
+    local l="${1#*:}"
+    echo "${l//\//-}"
+}
+POOL_IMAGE_LABELS=()
+for member in "${INGESTION_POOL[@]}"; do
+    actual=$(incus exec "$member" -- sh -c '. /etc/os-release && echo "${ID}-${VERSION_ID}"' 2>/dev/null || echo unknown)
+    expected=$(image_label "${MEMBER_IMAGE[$member]}")
+    if [ "$actual" != "$expected" ]; then
+        log_warn "Pool member ${member} runs ${actual}, expected ${expected} (reused container? run ./cleanup.sh for a fresh pool)."
+    fi
+    POOL_IMAGE_LABELS+=("$actual")
+done
+POOL_IMAGE_LABEL_LIST=$(IFS=,; echo "${POOL_IMAGE_LABELS[*]}")
+log_info "Ingestion pool userlands: ${POOL_IMAGE_LABEL_LIST}"
 
 # ------------------------------------------------------------------------------
 # Step 3: Distribute the BFT Membership & Private Keys
@@ -264,8 +322,8 @@ for replica in "${STORAGE_REPLICAS[@]}"; do
 done
 
 for member in "${INGESTION_POOL[@]}"; do
-    log_info "Pushing binary 'ingestion' -> ${member}..."
-    incus file push bin/ingestion "${member}/usr/local/bin/ingestion" --mode 0755
+    log_info "Pushing ingestion variant $(awk -F, -v m="$member" '$1 == m {print $2}' "${VARIANT_DIR}/manifest.csv") -> ${member}..."
+    incus file push "${VARIANT_DIR}/ingestion-${member}" "${member}/usr/local/bin/ingestion" --mode 0755
 done
 
 log_info "Pushing binary 'analytics' -> ssle-analytics..."
@@ -532,6 +590,7 @@ PORT="$MTD_CONTROLLER_PORT" \
 MTD_LISTEN_ADDR="$HOST_BRIDGE_IP" \
 MTD_BACKEND="incus" \
 MTD_POOL="$INGESTION_POOL_LIST" \
+MTD_POOL_IMAGES="$POOL_IMAGE_LABEL_LIST" \
 MTD_INGESTION_ENV_FILE="/etc/ssle/ingestion.env" \
 REGISTRY_URL="http://${REGISTRY_IP}:5050" \
 MTD_PRIVATE_KEY="${MTD_STATE_DIR}/mtd_controller.key" \
@@ -794,7 +853,8 @@ with open(conf_path, "w") as f:
 
         incus exec "$svc" -- bash -c "
             mkdir -p /var/log/ssle
-            apt-get update && apt-get install -y curl apt-transport-https lsb-release gnupg2 iptables
+            # python3 edits ossec.conf below; the Debian pool members do not ship it
+            apt-get update && apt-get install -y curl apt-transport-https lsb-release gnupg2 iptables python3
             curl -s https://packages.wazuh.com/key/GPG-KEY-WAZUH | gpg --no-default-keyring --keyring gnupg-ring:/usr/share/keyrings/wazuh.gpg --import && chmod 644 /usr/share/keyrings/wazuh.gpg
             echo 'deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main' > /etc/apt/sources.list.d/wazuh.list
             apt-get update
@@ -867,7 +927,7 @@ echo -e "\n${BOLD}=== Service Registry Catalog, unsigned view (GET http://ssle-r
 incus exec ssle-registry -- curl -s http://localhost:5050/services | (command -v jq &>/dev/null && jq . || cat) || true
 
 echo -e "\n${BOLD}=== MTD Controller Status (GET ${MTD_CONTROLLER_URL}/status) ===${NC}"
-curl -s -m 3 -H "Authorization: Bearer ${MTD_TRIGGER_TOKEN}" "${MTD_CONTROLLER_URL}/status" | jq '{backend, pool, active, interval_secs, overlap_secs, next_proactive_rotation}' || true
+curl -s -m 3 -H "Authorization: Bearer ${MTD_TRIGGER_TOKEN}" "${MTD_CONTROLLER_URL}/status" | jq '{backend, pool, pool_images, active, interval_secs, overlap_secs, next_proactive_rotation}' || true
 
 echo -e "\n${BOLD}=== BFT Storage Replicas (GET http://ssle-storage-rN.incus:5002/health) ===${NC}"
 for replica in "${STORAGE_REPLICAS[@]}"; do
@@ -896,7 +956,7 @@ for replica in "${STORAGE_REPLICAS[@]}"; do
     printf "%-22s | %-18s | %-12s | %-26s\n" "$replica" "$(incus list "$replica" --format csv -c 4 | awk '{print $1}')" "5002" "BFT Storage Replica ${replica#ssle-storage-}"
 done
 for member in "${INGESTION_POOL[@]}"; do
-    printf "%-22s | %-18s | %-12s | %-26s\n" "$member" "$(incus list "$member" --format csv -c 4 | awk '{print $1}')" "moving" "MTD Gateway Pool + Agent"
+    printf "%-22s | %-18s | %-12s | %-26s\n" "$member" "$(incus list "$member" --format csv -c 4 | awk '{print $1}')" "moving" "MTD Pool $(incus exec "$member" -- sh -c '. /etc/os-release && echo "${ID}-${VERSION_ID}"' 2>/dev/null) $(awk -F, -v m="$member" '$1 == m {print $2}' "${VARIANT_DIR}/manifest.csv")"
 done
 printf "%-22s | %-18s | %-12s | %-26s\n" "mtd_controller (host)" "$HOST_BRIDGE_IP" "$MTD_CONTROLLER_PORT" "MTD Controller (PID $(cat "$MTD_PID_FILE"))"
 printf "%-22s | %-18s | %-12s | %-26s\n" "ssle-analytics" "$(incus list ssle-analytics --format csv -c 4 | awk '{print $1}')" "5003" "Math Average Worker"
