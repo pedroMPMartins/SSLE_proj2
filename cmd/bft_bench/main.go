@@ -174,15 +174,30 @@ func runLoad(write writer, cfg *bft.Config, o options) map[string]any {
 	begin := time.Now()
 	measureFrom := begin.Add(o.warmup)
 	end := measureFrom.Add(o.duration)
-	var before map[string]float64
+	var (
+		before       map[string]float64
+		measureStart time.Time
+	)
 
-	// Snapshot the message counters when the measurement starts.
+	// Snapshot the message counters when the measurement starts. Scraping every replica takes
+	// a while under load, and the messages of a request that started meanwhile would be split
+	// between the snapshot and the measurement: the measured window therefore starts only
+	// once the snapshot is complete (requests are counted from measureStart, not measureFrom).
 	snapDone := make(chan struct{})
 	go func() {
 		time.Sleep(time.Until(measureFrom))
 		before = scrapeMessages(cfg)
+		measureStart = time.Now()
 		close(snapDone)
 	}()
+	measuring := func() bool {
+		select {
+		case <-snapDone:
+			return true
+		default:
+			return false
+		}
+	}
 
 	for w := 0; w < o.concurrency; w++ {
 		wg.Add(1)
@@ -194,13 +209,14 @@ func runLoad(write writer, cfg *bft.Config, o options) map[string]any {
 				if !start.Before(end) {
 					return
 				}
+				counted := measuring()
 				temp := 20.0 + float64((w*7919+i)%1000)/100
 				err := write(ctx, device, temp)
 				s := sample{start: start, latency: time.Since(start), ok: err == nil}
 				if err != nil {
 					s.err = err.Error()
 				}
-				if !start.Before(measureFrom) {
+				if counted {
 					mu.Lock()
 					samples = append(samples, s)
 					mu.Unlock()
@@ -210,8 +226,8 @@ func runLoad(write writer, cfg *bft.Config, o options) map[string]any {
 	}
 	wg.Wait()
 	<-snapDone
-	after := scrapeMessages(cfg)
-	elapsed := time.Since(measureFrom).Seconds()
+	elapsed := time.Since(measureStart).Seconds()
+	after := settledMessages(cfg)
 
 	var lat []float64
 	okCount := 0
@@ -269,27 +285,69 @@ func runLoad(write writer, cfg *bft.Config, o options) map[string]any {
 
 var msgLine = regexp.MustCompile(`^bft_messages_sent_total\{[^}]*type="([A-Z-]+)"\} (\d+)`)
 
+// settledMessages scrapes the message counters once the replicas have stopped sending. A
+// client returns after f + 1 matching replies, so when the load ends the slower replicas may
+// still be sending COMMIT messages for the last requests: scraping at once undercounted them
+// (down to 0.995 of the model at n = 7). It scrapes until two readings 200 ms apart agree,
+// for at most 3 s.
+func settledMessages(cfg *bft.Config) map[string]float64 {
+	cur := scrapeMessages(cfg)
+	if cfg == nil {
+		return cur
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		next := scrapeMessages(cfg)
+		same := true
+		for _, t := range bft.MessageTypes {
+			if next[t] != cur[t] {
+				same = false
+				break
+			}
+		}
+		cur = next
+		if same {
+			break
+		}
+	}
+	return cur
+}
+
 // scrapeMessages sums bft_messages_sent_total by type over every reachable replica.
 func scrapeMessages(cfg *bft.Config) map[string]float64 {
 	total := map[string]float64{}
 	if cfg == nil {
 		return total
 	}
+	// All replicas are scraped in parallel, so that the snapshot is as close to one instant
+	// as possible.
 	hc := &http.Client{Timeout: 2 * time.Second}
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
 	for _, r := range cfg.Replicas {
-		resp, err := hc.Get(r.URL + "/metrics")
-		if err != nil {
-			continue
-		}
-		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		for _, line := range strings.Split(string(body), "\n") {
-			if m := msgLine.FindStringSubmatch(line); m != nil {
-				v, _ := strconv.ParseFloat(m[2], 64)
-				total[m[1]] += v
+		wg.Add(1)
+		go func(url string) {
+			defer wg.Done()
+			resp, err := hc.Get(url + "/metrics")
+			if err != nil {
+				return
 			}
-		}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			for _, line := range strings.Split(string(body), "\n") {
+				if m := msgLine.FindStringSubmatch(line); m != nil {
+					v, _ := strconv.ParseFloat(m[2], 64)
+					total[m[1]] += v
+				}
+			}
+		}(r.URL)
 	}
+	wg.Wait()
 	return total
 }
 
