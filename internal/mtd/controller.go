@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"simple_soa/internal/function"
 	"simple_soa/internal/models"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,11 @@ type Config struct {
 	// section 13). When set, a rotation moves the gateway to a member with another image
 	// whenever the pool has one, so consecutive endpoints also differ in their userland.
 	Images map[string]string
+
+	// DecoyTTL keeps a decoy listener (cmd/mtd_decoy) on every retired endpoint for this long,
+	// to log who still uses it (docs/design_mtd.md section 14). 0 disables decoys; the backend
+	// must implement DecoyBackend.
+	DecoyTTL time.Duration
 
 	Token      string   // bearer token for the trigger, rotate, status and sd endpoints
 	WazuhRules []string // rule IDs accepted by /trigger/wazuh (default DefaultWazuhRules)
@@ -96,6 +102,8 @@ type Controller struct {
 	history      []Rotation
 	seq          int
 	retired      map[*Instance]bool
+	decoys       map[*Decoy]bool
+	stopping     bool
 
 	resetCh  chan struct{}
 	stopCh   chan struct{}
@@ -111,6 +119,8 @@ type Controller struct {
 	durationCount    uint64
 	lastDurationSecs float64
 	retirementsTotal uint64
+	decoysStarted    uint64
+	decoyFailures    uint64
 	randMu           sync.Mutex
 }
 
@@ -152,6 +162,7 @@ func New(cfg Config) *Controller {
 	return &Controller{
 		cfg:             cfg,
 		retired:         make(map[*Instance]bool),
+		decoys:          make(map[*Decoy]bool),
 		resetCh:         make(chan struct{}, 1),
 		stopCh:          make(chan struct{}),
 		rotationsTotal:  make(map[string]uint64),
@@ -213,12 +224,83 @@ func (c *Controller) pickTarget(old *Instance) (string, int) {
 		}
 	}
 	member := candidates[c.randIntn(len(candidates))]
+	// A port held by a decoy is never reused (on any member: the local backend shares one host).
+	held := c.decoyPorts()
 	span := c.cfg.PortMax - c.cfg.PortMin + 1
 	port := c.cfg.PortMin + c.randIntn(span)
-	if old != nil && port == old.Port && span > 1 {
-		port = c.cfg.PortMin + (port-c.cfg.PortMin+1)%span
+	for tries := 0; tries < 64 && ((old != nil && port == old.Port && span > 1) || held[port]); tries++ {
+		port = c.cfg.PortMin + c.randIntn(span)
 	}
 	return member, port
+}
+
+// decoyPorts returns the ports held by running decoys.
+func (c *Controller) decoyPorts() map[int]bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	held := make(map[int]bool, len(c.decoys))
+	for d := range c.decoys {
+		held[d.Port] = true
+	}
+	return held
+}
+
+// startDecoy puts a decoy on the endpoint inst just left, unless decoys are off or the
+// controller is shutting down. The decoy is stopped when its lifetime ends.
+func (c *Controller) startDecoy(inst *Instance) {
+	db, ok := c.cfg.Backend.(DecoyBackend)
+	if !ok || c.cfg.DecoyTTL <= 0 {
+		return
+	}
+	c.mu.Lock()
+	stopping := c.stopping
+	c.mu.Unlock()
+	if stopping {
+		return
+	}
+	d, err := db.StartDecoy(inst, time.Now(), c.cfg.DecoyTTL)
+	if err != nil {
+		c.metricsMu.Lock()
+		c.decoyFailures++
+		c.metricsMu.Unlock()
+		c.event("MTD_DECOY_FAILED url=%s member=%s service_id=%s error=%q", inst.URL, inst.Member, inst.ServiceID, err.Error())
+		return
+	}
+	c.mu.Lock()
+	c.decoys[d] = true
+	c.mu.Unlock()
+	c.metricsMu.Lock()
+	c.decoysStarted++
+	c.metricsMu.Unlock()
+	c.event("MTD_DECOY_STARTED url=%s member=%s service_id=%s ttl_secs=%.0f", d.URL, d.Member, d.ServiceID, c.cfg.DecoyTTL.Seconds())
+
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		reason := "expired"
+		select {
+		case <-time.After(time.Until(d.Expires)):
+		case <-c.stopCh:
+			reason = "shutdown"
+		}
+		db.StopDecoy(d)
+		c.mu.Lock()
+		delete(c.decoys, d)
+		c.mu.Unlock()
+		c.event("MTD_DECOY_STOPPED url=%s member=%s service_id=%s reason=%s", d.URL, d.Member, d.ServiceID, reason)
+	}()
+}
+
+// Decoys returns the running decoys.
+func (c *Controller) Decoys() []Decoy {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]Decoy, 0, len(c.decoys))
+	for d := range c.decoys {
+		out = append(out, *d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	return out
 }
 
 // waitHealthy polls /health until the new instance reports UP with its own service ID, and
@@ -282,6 +364,7 @@ func (c *Controller) retire(inst *Instance, drain time.Duration) {
 	c.retirementsTotal++
 	c.metricsMu.Unlock()
 	c.event("MTD_RETIRED service_id=%s url=%s member=%s alive_secs=%.1f", inst.ServiceID, inst.URL, inst.Member, time.Since(inst.StartedAt).Seconds())
+	c.startDecoy(inst)
 }
 
 // rotateLocked performs one rotation; the caller holds rotMu.
@@ -529,8 +612,12 @@ func (c *Controller) proactiveLoop() {
 	}
 }
 
-// Stop stops the proactive loop, deregisters the active endpoint and stops every instance.
+// Stop stops the proactive loop, deregisters the active endpoint and stops every instance and
+// decoy (no decoy is left on the endpoints closed at shutdown).
 func (c *Controller) Stop() {
+	c.mu.Lock()
+	c.stopping = true
+	c.mu.Unlock()
 	c.stopOnce.Do(func() { close(c.stopCh) })
 	c.rotMu.Lock()
 	defer c.rotMu.Unlock()

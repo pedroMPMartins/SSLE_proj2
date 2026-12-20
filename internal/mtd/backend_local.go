@@ -25,6 +25,12 @@ type LocalBackend struct {
 	// VariantDir, when set, holds one diversified binary per member (ingestion-<member>, from
 	// scripts/build_ingestion_variants.sh); it replaces Binary.
 	VariantDir string
+
+	DecoyBinary string // path to cmd/mtd_decoy (default ./bin/mtd_decoy)
+	DecoyLog    string // file the decoys append their MTD_DECOY_* lines to ("" = discard)
+	// DecoyMaxLinesPerSec overrides the decoys' cap on hit lines per source and second (0 =
+	// the decoy default). The evaluation raises it: all its clients share 127.0.0.1.
+	DecoyMaxLinesPerSec int
 }
 
 type localHandle struct {
@@ -120,6 +126,52 @@ func (b *LocalBackend) Start(member string, port int, serviceID string) (*Instan
 		StartedAt:  time.Now(),
 		handle:     h,
 	}, nil
+}
+
+// StartDecoy implements DecoyBackend: a child process on the port the instance just left.
+func (b *LocalBackend) StartDecoy(inst *Instance, retiredAt time.Time, ttl time.Duration) (*Decoy, error) {
+	binary := b.DecoyBinary
+	if binary == "" {
+		binary = "./bin/mtd_decoy"
+	}
+	logPath := b.DecoyLog
+	if logPath == "" {
+		logPath = os.DevNull
+	}
+	cmd := exec.Command(binary)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, decoyEnv(inst, retiredAt, ttl, logPath, b.DecoyMaxLinesPerSec)...)
+	setChildAttrs(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start decoy %s: %w", binary, err)
+	}
+	h := &localHandle{cmd: cmd, done: make(chan struct{})}
+	go func() {
+		cmd.Wait()
+		close(h.done)
+	}()
+	now := time.Now()
+	return &Decoy{ServiceID: inst.ServiceID, Member: inst.Member, Host: inst.Host, Port: inst.Port, URL: inst.URL,
+		StartedAt: now, Expires: now.Add(ttl), handle: h}, nil
+}
+
+// StopDecoy implements DecoyBackend.
+func (b *LocalBackend) StopDecoy(d *Decoy) {
+	h, ok := d.handle.(*localHandle)
+	if !ok || h.cmd.Process == nil {
+		return
+	}
+	select {
+	case <-h.done:
+		return
+	default:
+	}
+	h.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-h.done:
+	case <-time.After(2 * time.Second):
+		h.cmd.Process.Kill()
+		<-h.done
+	}
 }
 
 // Stop implements Backend.

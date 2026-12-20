@@ -37,6 +37,14 @@
 //	MTD_REACTIVE_COOLDOWN_SECS  minimum time between a rotation and a reactive one (default 15)
 //	MTD_HEALTH_TIMEOUT_SECS     time a new instance has to report UP (default 10)
 //	MTD_WAZUH_RULES             Wazuh rule IDs that trigger a rotation (default 100100,100101,100102,100104,100106,100108)
+//	MTD_DECOY_SECS              lifetime of the decoy kept on every retired endpoint (default 300;
+//	                            0 disables decoys; docs/design_mtd.md section 14)
+//	MTD_DECOY_BINARY            decoy binary (local default ./bin/mtd_decoy; incus: path inside the
+//	                            containers, default /usr/local/bin/mtd_decoy)
+//	MTD_DECOY_LOG               file the decoys append their MTD_DECOY_* lines to (local default:
+//	                            discarded; incus: inside the containers, default /var/log/ssle/mtd_decoy.log)
+//	MTD_DECOY_MAX_LINES_PER_SEC local backend: decoy hit lines logged per source and second
+//	                            (default: the decoy's, 20)
 //	MTD_EVENT_LOG               optional file that receives the MTD_ROTATION / MTD_TRIGGER lines
 //	SERVICE_REGION, SERVICE_ZONE, PHYSICAL_HOST  location of the registered instances
 package main
@@ -170,6 +178,11 @@ func main() {
 			Env:        env,
 			LogDir:     os.Getenv("MTD_LOG_DIR"),
 			VariantDir: os.Getenv("MTD_INGESTION_VARIANT_DIR"),
+
+			DecoyBinary: getEnv("MTD_DECOY_BINARY", "./bin/mtd_decoy"),
+			DecoyLog:    os.Getenv("MTD_DECOY_LOG"),
+
+			DecoyMaxLinesPerSec: envInt("MTD_DECOY_MAX_LINES_PER_SEC", 0),
 		}
 	case "incus":
 		pool := splitList(os.Getenv("MTD_POOL"))
@@ -180,6 +193,9 @@ func main() {
 			Pool:    pool,
 			Binary:  getEnv("MTD_INGESTION_BINARY", "/usr/local/bin/ingestion"),
 			EnvFile: getEnv("MTD_INGESTION_ENV_FILE", "/etc/ssle/ingestion.env"),
+
+			DecoyBinary: getEnv("MTD_DECOY_BINARY", "/usr/local/bin/mtd_decoy"),
+			DecoyLog:    getEnv("MTD_DECOY_LOG", "/var/log/ssle/mtd_decoy.log"),
 		}
 	default:
 		log.Fatalf("[MTD] Unknown MTD_BACKEND %q (local or incus)", os.Getenv("MTD_BACKEND"))
@@ -219,6 +235,7 @@ func main() {
 		Cooldown:      envSecs("MTD_REACTIVE_COOLDOWN_SECS", 15),
 		HealthTimeout: envSecs("MTD_HEALTH_TIMEOUT_SECS", 10),
 		Images:        images,
+		DecoyTTL:      envSecs("MTD_DECOY_SECS", 300),
 		Token:         token,
 		WazuhRules:    splitList(getEnv("MTD_WAZUH_RULES", strings.Join(mtd.DefaultWazuhRules, ","))),
 		EventLog:      eventLog,

@@ -94,7 +94,7 @@
   - Measured messages per write: 24.2 / 84.8 / 181.5 at 1 client (model 2n(n-1) = 24 / 84 / 180). Retransmissions are now throttled (`BFT_RETRANSMIT_MS`); before the throttle it was 3 to 5 times the model.
   - Databases are on tmpfs, plus one disk-backed point at n = 4. On the shared disk, throughput fell from about 110 to 27 writes/s.
 - [x] MTD effectiveness: measure the attack success rate with and without MTD, and how stale reconnaissance becomes over time.
-  - `scripts/run_mtd_benchmark.sh`: reach rate 100% when static. At T = 10 s: 15% (scan once), 31% (re-scan every 60 s), 57% (re-scan every 15 s). Staleness curves are derived from the rotation logs.
+  - `scripts/run_mtd_benchmark.sh`: reach rate 100% when static. At T = 10 s: 14% (scan once), 26% (re-scan every 60 s), 58% (re-scan every 15 s) in the re-run with decoys (section 10). Staleness curves are derived from the rotation logs.
 - [x] MTD cost: measure legitimate requests lost or delayed during a rotation, rotation time, and the cost of different rotation frequencies.
   - 0 sensor readings lost at any T; p95 latency flat at about 19 ms around rotations; rotation time about 110 ms.
 - [x] MTD scalability: measure registry load as the number of rotating services and clients grows (reuse `run_scalability_benchmark.sh`).
@@ -153,6 +153,8 @@ Implemented ahead of the report and the demo, so both can include it (design: `d
 
 Not part of the core plan (left out of phase 4, see `docs/design_mtd.md` section 10). A retired endpoint is a closed port, so an attacker who keeps scanning or attacking it leaves no log; today only alerts that still name a retired endpoint are visible (Wazuh rule 100306).
 
-- [ ] Keep a short-lived decoy listener on each retired member and port that answers 410 Gone and logs every hit with the source IP.
-- [ ] Add a Wazuh rule for hits on retired endpoints (alert only, never a rotation trigger, to avoid rotation storms).
-- [ ] Correlate the hits with the attacker's earlier reconnaissance in `scripts/fcaps_event_correlator.py`, and measure how long stale reconnaissance keeps being used.
+- [x] Keep a short-lived decoy listener on each retired member and port that answers 410 Gone and logs every hit with the source IP.
+- [x] Add a Wazuh rule for hits on retired endpoints (alert only, never a rotation trigger, to avoid rotation storms).
+- [x] Correlate the hits with the attacker's earlier reconnaissance in `scripts/fcaps_event_correlator.py`, and measure how long stale reconnaissance keeps being used.
+
+Implemented as `docs/design_mtd.md` section 14: `cmd/mtd_decoy`, Wazuh rules 100310-100313, incident `MTD_STALE_RECONNAISSANCE`, `results/csv/mtd_decoy.csv` and figure `mtd_decoy`. Still to do on the Incus VM: a deployed run that checks the decoy units and the agent's collection of `/var/log/ssle/mtd_decoy.log` (with `verify_rules.sh`).

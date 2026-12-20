@@ -235,11 +235,11 @@ done
 
 # Compile binaries if needed
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ] || [ ! -f "./bin/mtd_controller" ] || [ ! -f "./bin/bft_bench" ] || [ ! -f "./bin/mtd_bench" ]; then
+if [ ! -f "./bin/registry" ] || [ ! -f "./bin/ingestion" ] || [ ! -f "./bin/attacker" ] || [ ! -f "./bin/bft_keygen" ] || [ ! -f "./bin/mtd_controller" ] || [ ! -f "./bin/mtd_decoy" ] || [ ! -f "./bin/bft_bench" ] || [ ! -f "./bin/mtd_bench" ]; then
     ./build_binaries.sh >/dev/null 2>&1 || {
         log_info "Compiling binaries via go build..."
         mkdir -p ./bin
-        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen mtd_controller bft_bench mtd_bench; do
+        for s in registry storage ingestion analytics temperature attacker health_exporter diagnostics_exporter bft_keygen mtd_controller mtd_decoy bft_bench mtd_bench; do
             go build -o "./bin/$s" "./cmd/$s"
         done
     }
@@ -347,6 +347,9 @@ MTD_PORT_MAX="${MTD_PORT_MAX}" \
 MTD_INTERVAL_SECS="${MTD_INTERVAL_SECS:-60}" \
 MTD_JITTER_SECS="${MTD_JITTER_SECS:-20}" \
 MTD_EVENT_LOG="${DEMO_DIR}/mtd_events.log" \
+MTD_DECOY_SECS="${MTD_DECOY_SECS:-300}" \
+MTD_DECOY_BINARY="./bin/mtd_decoy" \
+MTD_DECOY_LOG="${DEMO_DIR}/mtd_decoy.log" \
 ./bin/mtd_controller > "${DEMO_DIR}/mtd_controller.log" 2>&1 &
 INGEST_PID=$!
 TRACKED_PIDS+=($INGEST_PID)

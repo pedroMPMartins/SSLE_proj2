@@ -284,6 +284,7 @@ SERVICES_TO_BUILD=(
     "pushgateway_publisher:./cmd/pushgateway_publisher"
     "bft_keygen:./cmd/bft_keygen"
     "mtd_controller:./cmd/mtd_controller"
+    "mtd_decoy:./cmd/mtd_decoy"
     "bft_bench:./cmd/bft_bench"
     "mtd_bench:./cmd/mtd_bench"
     "diversity_bench:./cmd/diversity_bench"
@@ -492,6 +493,7 @@ ENVEOF
 TEST_MTD_OVERLAP_SECS=3
 TEST_MTD_DRAIN_SECS=2
 TEST_MTD_COOLDOWN_SECS=5
+TEST_MTD_DECOY_SECS=30
 PORT="${TEST_MTD_PORT}" \
 MTD_LISTEN_ADDR="127.0.0.1" \
 MTD_BACKEND="local" \
@@ -510,6 +512,9 @@ MTD_OVERLAP_SECS="${TEST_MTD_OVERLAP_SECS}" \
 MTD_DRAIN_SECS="${TEST_MTD_DRAIN_SECS}" \
 MTD_REACTIVE_COOLDOWN_SECS="${TEST_MTD_COOLDOWN_SECS}" \
 MTD_EVENT_LOG="${TEST_TMP_DIR}/mtd_events.log" \
+MTD_DECOY_SECS="${TEST_MTD_DECOY_SECS}" \
+MTD_DECOY_BINARY="${TEST_BIN_DIR}/mtd_decoy" \
+MTD_DECOY_LOG="${TEST_TMP_DIR}/mtd_decoy.log" \
 "${TEST_BIN_DIR}/mtd_controller" > "${TEST_TMP_DIR}/mtd_controller.log" 2>&1 &
 MTD_PID=$!
 
@@ -1524,24 +1529,50 @@ if [ "$TRAFFIC_PASS" = false ]; then
     FAILED_STEPS+=("MTD: Rotation Keeps Legitimate Traffic Flowing")
 fi
 
-# 8.3 Retired endpoints are closed
-log_info "8.3 Verifying that every retired endpoint is closed after overlap + drain..."
+# 8.3 Retired endpoints: no instance left; a decoy answers 410 Gone and logs every hit with its
+#     source (docs/design_mtd.md section 14), then the endpoint closes when the decoy expires
+log_info "8.3 Verifying that every retired endpoint is held by a decoy (410 Gone, hit logged) after overlap + drain..."
 CLOSED_PASS=true
+DECOY_LOG="${TEST_TMP_DIR}/mtd_decoy.log"
 for url in "${RETIRED_URLS[@]}"; do
     CODE=$(http_code "$url")
-    if [ "$CODE" = "000" ]; then
-        log_success "Retired endpoint ${url} is closed (connection refused)."
+    HIT=$(grep "kind=request method=GET path=/health src=127.0.0.1 endpoint=${url} " "$DECOY_LOG" 2>/dev/null | tail -1)
+    if [ "$CODE" = "410" ] && [ -n "$HIT" ]; then
+        log_success "Retired endpoint ${url} answers 410 Gone from its decoy; hit logged with source 127.0.0.1, $(echo "$HIT" | grep -o 'retired_secs=[0-9.]*')."
     else
-        log_error "Retired endpoint ${url} still answers (HTTP ${CODE})!"
+        log_error "Retired endpoint ${url} is not held by a logging decoy (HTTP ${CODE}, hit line: ${HIT:-none})!"
         CLOSED_PASS=false
     fi
 done
+DECOY_PORTS=$(mtd_api GET /status | jq -r '[.decoys[].url | capture(":(?<p>[0-9]+)$").p] | join(" ")' 2>/dev/null)
+ACTIVE_PORT=$(mtd_active url | grep -o '[0-9]*$')
+if [ "$(echo "$DECOY_PORTS" | wc -w)" -ge 3 ] && [[ " ${DECOY_PORTS} " != *" ${ACTIVE_PORT} "* ]]; then
+    log_success "Controller status lists the decoys (ports ${DECOY_PORTS}); the active port ${ACTIVE_PORT} is not one of them."
+else
+    log_error "Unexpected decoy list in /status (decoy ports: ${DECOY_PORTS:-none}, active port ${ACTIVE_PORT})!"
+    CLOSED_PASS=false
+fi
 RUNNING_INSTANCES=$(pgrep -f "^${TEST_BIN_DIR}/ingestion" | wc -l)
 RETIRED_EVENTS=$(grep -c 'MTD_RETIRED' "${TEST_TMP_DIR}/mtd_events.log" 2>/dev/null || echo 0)
 if [ "$RUNNING_INSTANCES" -eq 1 ] && [ "$RETIRED_EVENTS" -ge 3 ]; then
     log_success "Exactly 1 ingestion instance is running; ${RETIRED_EVENTS} instances retired (MTD_RETIRED events)."
 else
     log_error "Unexpected instance state: ${RUNNING_INSTANCES} ingestion processes running, ${RETIRED_EVENTS} MTD_RETIRED events!"
+    CLOSED_PASS=false
+fi
+retired_all_closed() {
+    local u
+    for u in "${RETIRED_URLS[@]}"; do
+        [ "$(http_code "$u")" = "000" ] || return 1
+    done
+}
+log_info "Waiting for the decoys to expire (${TEST_MTD_DECOY_SECS}s after each retirement)..."
+if wait_until $((TEST_MTD_DECOY_SECS + 10)) retired_all_closed; then
+    log_success "Every retired endpoint is closed once its decoy expired (connection refused; $(grep -c '^MTD_DECOY_STOPPED .* reason=expired' "${TEST_TMP_DIR}/mtd_events.log") MTD_DECOY_STOPPED events)."
+else
+    for url in "${RETIRED_URLS[@]}"; do
+        log_error "Retired endpoint ${url} still answers after its decoy's lifetime (HTTP $(http_code "$url"))!"
+    done
     CLOSED_PASS=false
 fi
 if [ "$CLOSED_PASS" = false ]; then
@@ -1642,10 +1673,18 @@ sleep 3
 mtd_api POST /rotate '{"reason":"test runner: move away from the attacker"}' > /dev/null
 wait "$STALE_PID" 2>/dev/null || true
 if grep -q '^STALE_RESULT=target_lost' "$STALE_OUT"; then
-    log_success "Stale attack lost its target $(grep '^STALE_TARGET_LOST_AT_SECS' "$STALE_OUT" | cut -d= -f2)s in, after the rotation (answered: $(grep '^STALE_ANSWERED' "$STALE_OUT" | cut -d= -f2), connection errors: $(grep '^STALE_CONN_ERRORS' "$STALE_OUT" | cut -d= -f2))."
+    log_success "Stale attack lost its target $(grep '^STALE_TARGET_LOST_AT_SECS' "$STALE_OUT" | cut -d= -f2)s in, after the rotation (answered: $(grep '^STALE_ANSWERED' "$STALE_OUT" | cut -d= -f2), connection errors: $(grep '^STALE_CONN_ERRORS' "$STALE_OUT" | cut -d= -f2), decoy 410s: $(grep '^STALE_DECOY_ANSWERS' "$STALE_OUT" | cut -d= -f2))."
 else
     log_error "The stale attack kept its target after the rotation:"
     grep '^STALE_' "$STALE_OUT"
+    ATTACK_PASS=false
+fi
+# The attacker kept flooding the retired endpoint: its decoy answered 410 and logged the hits
+STALE_DECOY_HITS=$(grep -c 'kind=request method=POST path=/ingest src=127.0.0.1 .* device=attacker-bot-01 ' "${TEST_TMP_DIR}/mtd_decoy.log" 2>/dev/null || true)
+if [ "$(grep '^STALE_DECOY_ANSWERS' "$STALE_OUT" | cut -d= -f2)" -gt 0 ] 2>/dev/null && [ "${STALE_DECOY_HITS:-0}" -gt 0 ]; then
+    log_success "The decoy on the retired endpoint answered the stale attack with 410 Gone and logged ${STALE_DECOY_HITS} hit lines (source 127.0.0.1, device attacker-bot-01, last $(grep 'device=attacker-bot-01 ' "${TEST_TMP_DIR}/mtd_decoy.log" | tail -1 | grep -o 'retired_secs=[0-9.]*'))."
+else
+    log_error "No decoy hits from the stale attack (attacker 410s: $(grep '^STALE_DECOY_ANSWERS' "$STALE_OUT" | cut -d= -f2), logged hits: ${STALE_DECOY_HITS:-0})!"
     ATTACK_PASS=false
 fi
 if [ "$ATTACK_PASS" = false ]; then
@@ -1732,6 +1771,7 @@ MTD_OVERLAP_SECS="1" \
 MTD_DRAIN_SECS="1" \
 MTD_REACTIVE_COOLDOWN_SECS="1" \
 MTD_EVENT_LOG="${HARD_DIR}/mtd_events.log" \
+MTD_DECOY_SECS="0" \
 "${TEST_BIN_DIR}/mtd_controller" > "${HARD_DIR}/mtd_controller.log" 2>&1 &
 HARD_MTD_PID=$!
 
@@ -1975,6 +2015,7 @@ if python3 scripts/fcaps_event_correlator.py \
     --mtd-token "${TEST_MTD_TOKEN}" \
     --mtd-event-log "${TEST_TMP_DIR}/mtd_events.log" \
     --registry-access-log "${TEST_TMP_DIR}/registry_access.log" \
+    --decoy-log "${TEST_TMP_DIR}/mtd_decoy.log" \
     --window-secs 3600 \
     --json > "$FCAPS_OUT" 2>&1; then
 
@@ -2011,6 +2052,7 @@ CORR_CHECKS=(
     "Alerts about a retired endpoint (8.4):.correlated_incidents[] | select(.type == \"MTD_STALE_TARGET_ATTACK\")"
     "Rogue registry writes (8.1):.correlated_incidents[] | select(.type == \"ROGUE_REGISTRY_WRITE\")"
     "Unsigned discovery of the gateway (8.5):.correlated_incidents[] | select(.type == \"REGISTRY_RECONNAISSANCE\")"
+    "Stale reconnaissance on a retired endpoint (8.5), linked to its unsigned discovery and its first request while active:.correlated_incidents[] | select(.type == \"MTD_STALE_RECONNAISSANCE\") | .sources[] | select(.src_ip == \"127.0.0.1\" and .repeated == true and (.devices_claimed | index(\"attacker-bot-01\")) and .unsigned_registry_discovery.attempts > 0 and any(.endpoints[]; .first_seen_while_active != null and .stale_usage_secs > 0))"
     "Fault threshold verdict over n=4, f=1:.stages.diagnosing_and_isolating.bft_fault_threshold | select(.n == 4 and .f == 1 and .quorum_loss_observed == true)"
     "Stage 4 actions (automatic view change, recommended reimage of ${TAMPER_ID}):.stages.resolution_and_mitigation | select(any(.[]; .type == \"BFT_VIEW_CHANGE\") and any(.[]; .type == \"REPLICA_REIMAGE\" and (.command | endswith(\"${TAMPER_ID}\"))))"
     "Stage 5 reports the replicas re-converged:.stages.post_mortem.bft_consistency | select(.consistent == true and .replicas_up == 4)"
@@ -2041,7 +2083,8 @@ if python3 scripts/check_monitoring.py \
     --log "registry_access=${TEST_TMP_DIR}/registry_access.log" \
     --log "ingestion_access=${TEST_TMP_DIR}/ingestion_access.log" \
     --log "hardened_ingestion_access=${TEST_TMP_DIR}/hardened_ingestion_access.log" \
-    --expect "100100,100104,100105,100109,100110,100201,100204,100206,100207,100209,100210,100211,100214,100301,100302,100304,100306,100307,100308,100309"; then
+    --log "mtd_decoy=${TEST_TMP_DIR}/mtd_decoy.log" \
+    --expect "100100,100104,100105,100109,100110,100201,100204,100206,100207,100209,100210,100211,100214,100301,100302,100304,100306,100307,100308,100309,100310,100311,100312"; then
     log_success "Monitoring configuration valid; every expected Wazuh rule fired on the logs of this run."
 else
     log_error "Monitoring or SIEM configuration check failed (see above)!"
@@ -2086,7 +2129,8 @@ declare -A EVAL_HEADERS=(
     [bft_effectiveness]="scenario,byzantine,faulty,n,f,within_threshold,writes_correct"
     [bft_scalability]="n,f,concurrency,rep,requests,committed,failed,throughput_rps"
     [mtd_runs]="interval_s,jitter_s,duration_s,rotations,rotation_ms_mean"
-    [mtd_attack]="interval_s,attacker,rescan_s,duration_s,requests,answered,conn_errors,reach_rate"
+    [mtd_attack]="interval_s,attacker,rescan_s,duration_s,requests,answered,conn_errors,decoy_answers,reach_rate"
+    [mtd_decoy]="interval_s,source,hits,requests,probes,endpoints_hit,usage_mean_s,usage_max_s"
     [mtd_staleness]="interval_s,age_s,p_still_reachable"
     [mtd_rotation_impact]="interval_s,seconds_since_rotation,readings"
     [registry_scaleup]="services_registered_in_step,registrations_ok"
@@ -2128,7 +2172,7 @@ if [ -f "${EVAL_RESULTS}/csv/bft_scalability.csv" ]; then
     fi
 fi
 for fig in bft_effectiveness bft_effectiveness_timeline bft_scalability bft_messages bft_latency_cdf storage_baseline \
-           mtd_attack_reach mtd_staleness mtd_one_shot_timeline mtd_cost mtd_rotation_impact mtd_registry_load \
+           mtd_attack_reach mtd_staleness mtd_one_shot_timeline mtd_cost mtd_rotation_impact mtd_registry_load mtd_decoy \
            diversity_gadgets diversity_cost; do
     if [ ! -s "${EVAL_RESULTS}/figures/${fig}.pdf" ] || [ ! -s "${EVAL_RESULTS}/figures/${fig}.png" ]; then
         log_error "Evaluation figure ${fig} (PDF and PNG) was not produced!"
@@ -2144,8 +2188,18 @@ if [ -f "${EVAL_RESULTS}/csv/diversity_pairs.csv" ]; then
         EVAL_PASS=false
     fi
 fi
+if [ -f "${EVAL_RESULTS}/csv/mtd_decoy.csv" ]; then
+    DECOY_ONE_SHOT=$(awk -F, 'NR > 1 && $2 == "one_shot" {r += $4} END {print r + 0}' "${EVAL_RESULTS}/csv/mtd_decoy.csv")
+    DECOY_ANSWERS=$(awk -F, 'NR > 1 && $2 == "one_shot" && $1 != 0 {d += $8} END {print d + 0}' "${EVAL_RESULTS}/csv/mtd_attack.csv")
+    if [ "$DECOY_ONE_SHOT" -gt 0 ] && [ "$DECOY_ANSWERS" -gt 0 ]; then
+        log_success "Evaluation: the one-shot attacker's stale requests were answered by decoys (${DECOY_ANSWERS} 410s counted by the attacker, ${DECOY_ONE_SHOT} hits logged by the decoys)."
+    else
+        log_error "Evaluation: no decoy hits from the one-shot attacker (logged ${DECOY_ONE_SHOT}, 410s seen ${DECOY_ANSWERS})!"
+        EVAL_PASS=false
+    fi
+fi
 if [ "$EVAL_PASS" = true ]; then
-    log_success "Evaluation: all 14 CSV files and 14 figures produced (run scripts/run_evaluation.sh for the full measurements)."
+    log_success "Evaluation: all 15 CSV files and 15 figures produced (run scripts/run_evaluation.sh for the full measurements)."
 else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Evaluation Suite (quick mode)")

@@ -40,6 +40,7 @@ MTD_JITTER_SECS="${MTD_JITTER_SECS:-20}"
 MTD_OVERLAP_SECS="${MTD_OVERLAP_SECS:-10}"
 MTD_DRAIN_SECS="${MTD_DRAIN_SECS:-5}"
 MTD_REACTIVE_COOLDOWN_SECS="${MTD_REACTIVE_COOLDOWN_SECS:-15}"
+MTD_DECOY_SECS="${MTD_DECOY_SECS:-300}"
 
 # Build diversification of the ingestion pool (docs/design_mtd.md section 13): the pool members
 # alternate base images and each runs its own ingestion binary variant
@@ -72,6 +73,7 @@ for arg in "$@"; do
             echo -e "  MTD_POOL_SIZE       Number of ingestion pool containers for the moving gateway (default: 3)"
             echo -e "  MTD_INTERVAL_SECS   Proactive MTD rotation period T, 0 disables it (default: 60)"
             echo -e "  MTD_JITTER_SECS     Proactive rotation jitter J (default: 20)"
+            echo -e "  MTD_DECOY_SECS      Lifetime of the 410 Gone decoy kept on every retired endpoint, 0 disables decoys (default: 300)"
             echo -e "  MTD_STATE_DIR       Host directory for the controller key, token, PID and logs (default: ./.mtd_state)"
             echo -e "  MTD_DIVERSIFY       Build diversification of the ingestion pool: alternating images and one binary variant per member (default: true)"
             echo -e "  MTD_POOL_IMAGES     Comma-separated images the pool members alternate (default: images:ubuntu/22.04,images:debian/12)"
@@ -138,7 +140,7 @@ done
 
 # Ensure binaries are compiled
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ] || [ ! -f "bin/bft_keygen" ] || [ ! -f "bin/mtd_controller" ]; then
+if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ] || [ ! -f "bin/bft_keygen" ] || [ ! -f "bin/mtd_controller" ] || [ ! -f "bin/mtd_decoy" ]; then
     ./build_binaries.sh
 fi
 log_success "All static Go binaries compiled successfully."
@@ -324,6 +326,8 @@ done
 for member in "${INGESTION_POOL[@]}"; do
     log_info "Pushing ingestion variant $(awk -F, -v m="$member" '$1 == m {print $2}' "${VARIANT_DIR}/manifest.csv") -> ${member}..."
     incus file push "${VARIANT_DIR}/ingestion-${member}" "${member}/usr/local/bin/ingestion" --mode 0755
+    log_info "Pushing binary 'mtd_decoy' -> ${member} (decoys on retired endpoints)..."
+    incus file push bin/mtd_decoy "${member}/usr/local/bin/mtd_decoy" --mode 0755
 done
 
 log_info "Pushing binary 'analytics' -> ssle-analytics..."
@@ -602,6 +606,9 @@ MTD_JITTER_SECS="$MTD_JITTER_SECS" \
 MTD_OVERLAP_SECS="$MTD_OVERLAP_SECS" \
 MTD_DRAIN_SECS="$MTD_DRAIN_SECS" \
 MTD_REACTIVE_COOLDOWN_SECS="$MTD_REACTIVE_COOLDOWN_SECS" \
+MTD_DECOY_SECS="$MTD_DECOY_SECS" \
+MTD_DECOY_BINARY="/usr/local/bin/mtd_decoy" \
+MTD_DECOY_LOG="/var/log/ssle/mtd_decoy.log" \
 MTD_EVENT_LOG="${MTD_EVENT_DIR}/mtd_events.log" \
 SERVICE_REGION="pt-aveiro" \
 SERVICE_ZONE="lab-ssle" \
@@ -849,6 +856,11 @@ with open(conf_path, "w") as f:
         if [ "$svc" = "ssle-registry" ]; then
             bft_events="no"
         fi
+        # Pool members also host the decoys on their retired endpoints
+        decoy_log="no"
+        if [[ " ${INGESTION_POOL[*]} " == *" ${svc} "* ]]; then
+            decoy_log="yes"
+        fi
         log_info "Hardening container '${svc}' (iptables firewall + wazuh-agent + ${short_name}_access.log)..."
 
         incus exec "$svc" -- bash -c "
@@ -895,6 +907,18 @@ bft_block = '''
 if '${bft_events}' == 'yes' and '/var/log/ssle/bft_events.log' not in content:
     if '</ossec_config>' in content:
         content = content.replace('</ossec_config>', bft_block + '\n</ossec_config>')
+
+# Project 2: hits on the decoys of retired endpoints (ingestion pool members)
+decoy_block = '''
+  <!-- SSLE Project 2: MTD decoys on retired endpoints -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/ssle/mtd_decoy.log</location>
+  </localfile>
+'''
+if '${decoy_log}' == 'yes' and '/var/log/ssle/mtd_decoy.log' not in content:
+    if '</ossec_config>' in content:
+        content = content.replace('</ossec_config>', decoy_block + '\n</ossec_config>')
 
 with open(conf_path, 'w') as f:
     f.write(content)

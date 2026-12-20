@@ -416,4 +416,50 @@
     <group>trigger,unauthorized</group>
   </rule>
 
+  <!--
+    Decoys on retired endpoints (cmd/mtd_decoy, docs/design_mtd.md section 14). Alert only:
+    these rules are in no active-response list. Rotating on them would let anyone who keeps
+    a stale address force rotations (a rotation storm), and blocking the source would also
+    block a legitimate sensor that just has not re-resolved the gateway yet.
+  -->
+
+  <!-- Rule 100310: Request or connection on a retired endpoint (stale reconnaissance in use) -->
+  <rule id="100310" level="5">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_DECOY_HIT$</field>
+    <description>SSLE MTD: $(srcip) used retired endpoint $(retired_endpoint) on $(pool_member) $(retired_secs)s after its retirement ($(decoy_kind) $(method) $(url))</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+    <group>decoy,stale_target</group>
+  </rule>
+
+  <!-- Rule 100311: The same source keeps using retired endpoints (an attacker working from old
+       reconnaissance; a legitimate sensor re-resolves after its first 410) -->
+  <rule id="100311" level="10" frequency="10" timeframe="60">
+    <if_matched_sid>100310</if_matched_sid>
+    <same_source_ip />
+    <description>SSLE SIEM Alert: $(srcip) keeps attacking retired MTD endpoints (stale reconnaissance, last $(retired_endpoint) $(retired_secs)s after retirement)</description>
+    <mitre>
+      <id>T1595</id>
+      <id>T1499</id>
+    </mitre>
+    <group>decoy,stale_target,attack</group>
+  </rule>
+
+  <!-- Rule 100312: Decoy lifecycle (started, stopped, failed to start, closed) -->
+  <rule id="100312" level="3">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_DECOY_(?:STARTED|STOPPED|CLOSED)$</field>
+    <description>SSLE MTD: decoy on retired endpoint $(retired_endpoint) ($(mtd_event))</description>
+    <group>decoy</group>
+  </rule>
+
+  <rule id="100313" level="5">
+    <if_sid>100300</if_sid>
+    <field name="mtd_event" type="pcre2">^MTD_DECOY_FAILED$</field>
+    <description>SSLE MTD: no decoy could be started on retired endpoint $(retired_endpoint) on $(pool_member)</description>
+    <group>decoy</group>
+  </rule>
+
 </group>

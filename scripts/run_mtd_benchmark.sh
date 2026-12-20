@@ -11,6 +11,13 @@
 #     reach a live ingestion instance (any HTTP answer, also 401/403/429, also an old instance
 #     still draining). How stale reconnaissance becomes over time is derived from the rotation
 #     log by scripts/plot_results.py (csv/mtd_staleness.csv).
+#   - Decoys (docs/design_mtd.md section 14): every retired endpoint keeps a decoy for
+#     MTD_DECOY_SECS = 300 s that answers 410 Gone; a 410 counts as not reaching the gateway
+#     (decoy_answers). From the decoy log: hits per attacker and the time from an endpoint's
+#     retirement to the last hit on it, i.e. how long stale reconnaissance keeps being used
+#     (csv/mtd_decoy.csv). All clients share 127.0.0.1 here, so hits are attributed by the
+#     device ID they claim (eval-attacker-<name>, mtd-bench-<n>); requests without one (the
+#     re-scans' TCP connects and /health fingerprints) are counted as "scans".
 #   - Cost: 5 legitimate sensors (cmd/mtd_bench, exactly the sensors' MTD client behavior),
 #     one signed reading each every 200 ms: readings lost, readings retried after a moved
 #     endpoint, their latency, and the rotation time from the controller's event log.
@@ -20,8 +27,9 @@
 # 127.0.0.1 here, so a shared token bucket would mix attack and legitimate traffic.
 #
 # Usage: scripts/run_mtd_benchmark.sh [--quick]
-# Output: results/csv/mtd_runs.csv, results/csv/mtd_attack.csv and raw files in
-#         results/csv/raw/ (per-reading CSV, attack timelines, controller event logs).
+# Output: results/csv/mtd_runs.csv, results/csv/mtd_attack.csv, results/csv/mtd_decoy.csv and
+#         raw files in results/csv/raw/ (per-reading CSV, attack timelines, controller event
+#         logs, decoy hits per endpoint and source).
 # ==============================================================================
 set -euo pipefail
 [ "${1:-}" = "--quick" ] && QUICK=1
@@ -30,13 +38,14 @@ eval_init mtd
 
 if [ "$QUICK" = "1" ]; then
     INTERVALS=(0 10)
-    MIN_DURATION=25
+    MIN_DURATION=35 # long enough for the first retirement (T + J + overlap 10 s + drain 5 s)
 else
     INTERVALS=(0 10 30 60 120)
     MIN_DURATION=120
 fi
 SENSORS=5
 SENSOR_INTERVAL=200ms
+DECOY_SECS=300
 ATTACKERS=("one_shot:0" "rescan_15s:15" "rescan_60s:60")
 MTD_URL="http://127.0.0.1:${EVAL_MTD_PORT}"
 REGISTRY_URL="http://127.0.0.1:${EVAL_REGISTRY_PORT}"
@@ -69,8 +78,10 @@ ENVEOF
 
 RUNS_CSV="${CSV_DIR}/mtd_runs.csv"
 ATTACK_CSV="${CSV_DIR}/mtd_attack.csv"
+DECOY_CSV="${CSV_DIR}/mtd_decoy.csv"
 echo "interval_s,jitter_s,duration_s,rotations,rotation_ms_mean,rotation_ms_p95,rotation_ms_max,readings,accepted,lost,retried,loss_rate,retry_rate,latency_p50_ms,latency_p95_ms,latency_p99_ms,latency_max_ms,retried_latency_p50_ms,retried_latency_max_ms,registry_lookups,endpoints_used" > "$RUNS_CSV"
-echo "interval_s,attacker,rescan_s,duration_s,requests,answered,conn_errors,reach_rate,seconds_reaching,seconds_total,target_lost_at_s,result" > "$ATTACK_CSV"
+echo "interval_s,attacker,rescan_s,duration_s,requests,answered,conn_errors,decoy_answers,reach_rate,seconds_reaching,seconds_total,target_lost_at_s,result" > "$ATTACK_CSV"
+echo "interval_s,source,hits,requests,probes,endpoints_hit,usage_mean_s,usage_max_s" > "$DECOY_CSV"
 
 for T in "${INTERVALS[@]}"; do
     J=$((T / 3))
@@ -95,6 +106,10 @@ for T in "${INTERVALS[@]}"; do
     MTD_INTERVAL_SECS="${T}" \
     MTD_JITTER_SECS="${J}" \
     MTD_EVENT_LOG="${RUN_DIR}/mtd_events.log" \
+    MTD_DECOY_SECS="${DECOY_SECS}" \
+    MTD_DECOY_BINARY="${BIN_DIR}/mtd_decoy" \
+    MTD_DECOY_LOG="${RUN_DIR}/mtd_decoy.log" \
+    MTD_DECOY_MAX_LINES_PER_SEC=1000000 \
     "${BIN_DIR}/mtd_controller" > "${RUN_DIR}/mtd_controller.log" 2>&1 &
     MTD_PID=$!
     EVAL_PIDS+=($MTD_PID)
@@ -155,13 +170,13 @@ PYEOF
           .retried_latency_p50_ms, .retried_latency_max_ms, .registry_lookups, .distinct_endpoints_used] | @csv' >> "$RUNS_CSV"
     log_info "  ${ROTS} rotations (mean ${ROT_MEAN} ms, max ${ROT_MAX} ms); sensors: $(echo "$CLIENT_SUMMARY" | jq -r '"\(.accepted)/\(.readings) readings accepted, \(.lost) lost, \(.retried) retried, p50 \(.latency_p50_ms) ms, p99 \(.latency_p99_ms) ms, max \(.latency_max_ms) ms"')"
 
-    # Attack timelines: "t | answered | rejected | conn_error | target" -> CSV
+    # Attack timelines: "t | answered | rejected | conn_error | decoy | target" -> CSV
     for a in "${ATTACKERS[@]}"; do
         an="${a%%:*}"
         rescan="${a#*:}"
         OUT="${RUN_DIR}/attack_${an}.out"
-        echo "t_s,answered,rejected,conn_errors,target" > "${RAW_DIR}/mtd_attack_${NAME}_${an}.csv"
-        awk -F'|' '/^  [0-9]+ +\|/ {gsub(/ /, "", $1); gsub(/ /, "", $2); gsub(/ /, "", $3); gsub(/ /, "", $4); gsub(/^ +| +$/, "", $5); print $1 "," $2 "," $3 "," $4 "," $5}' \
+        echo "t_s,answered,rejected,conn_errors,decoy_answers,target" > "${RAW_DIR}/mtd_attack_${NAME}_${an}.csv"
+        awk -F'|' '/^  [0-9]+ +\|/ {for (i = 1; i <= 5; i++) gsub(/ /, "", $i); gsub(/^ +| +$/, "", $6); print $1 "," $2 "," $3 "," $4 "," $5 "," $6}' \
             "$OUT" >> "${RAW_DIR}/mtd_attack_${NAME}_${an}.csv"
         python3 - "${RAW_DIR}/mtd_attack_${NAME}_${an}.csv" "$OUT" "$T" "$an" "$rescan" "$D" >> "$ATTACK_CSV" << 'PYEOF'
 import csv, re, sys
@@ -169,25 +184,80 @@ path, out, T, name, rescan, D = sys.argv[1:]
 rows = list(csv.DictReader(open(path)))
 answered = sum(int(r["answered"]) for r in rows)
 conn = sum(int(r["conn_errors"]) for r in rows)
+decoy = sum(int(r["decoy_answers"]) for r in rows)
 reaching = sum(1 for r in rows if int(r["answered"]) > 0)
 text = open(out).read()
 lost = re.search(r"STALE_TARGET_LOST_AT_SECS=(\d+)", text)
 result = re.search(r"STALE_RESULT=(\w+)", text)
-total = answered + conn
-print(",".join(str(x) for x in [T, name, rescan, D, total, answered, conn,
+total = answered + conn + decoy
+print(",".join(str(x) for x in [T, name, rescan, D, total, answered, conn, decoy,
       round(answered / total, 4) if total else 0, reaching, len(rows),
       lost.group(1) if lost else "", result.group(1) if result else "no_output"]))
 PYEOF
-        log_info "  attacker ${an}: $(tail -1 "$ATTACK_CSV" | awk -F, '{printf "reach rate %s (%s of %s requests), reached the gateway in %s of %s seconds, result %s", $8, $6, $5, $9, $10, $12}')"
+        log_info "  attacker ${an}: $(tail -1 "$ATTACK_CSV" | awk -F, '{printf "reach rate %s (%s of %s requests, %s answered by a decoy), reached the gateway in %s of %s seconds, result %s", $9, $6, $5, $8, $10, $11, $13}')"
     done
 
+    # Decoy hits: per source and retired endpoint (raw), per source (mtd_decoy.csv)
+    python3 - "${RUN_DIR}/mtd_decoy.log" "${RAW_DIR}/mtd_decoy_${NAME}.csv" "$T" >> "$DECOY_CSV" << 'PYEOF'
+import collections, csv, re, statistics, sys
+log, raw, T = sys.argv[1:]
+KV = re.compile(r"(\w+)=(\S+)")
+per = collections.defaultdict(lambda: {"requests": 0, "probes": 0, "first": None, "last": 0.0})
+try:
+    lines = open(log, errors="replace").readlines()
+except OSError:
+    lines = []
+for line in lines:
+    if not line.startswith("MTD_DECOY_HIT "):
+        continue
+    f = dict(KV.findall(line))
+    dev = f.get("device", "-")
+    if dev.startswith("eval-attacker-"):
+        source = dev[len("eval-attacker-"):]
+    elif dev.startswith("mtd-bench-"):
+        source = "sensors"
+    else:
+        source = "scans"
+    n = 1 + int(f.get("suppressed", "0"))
+    secs = float(f.get("retired_secs", "0"))
+    e = per[(source, f.get("endpoint", "?"))]
+    e["requests" if f.get("kind") == "request" else "probes"] += n
+    e["first"] = secs if e["first"] is None else min(e["first"], secs)
+    e["last"] = max(e["last"], secs)
+with open(raw, "w", newline="") as fh:
+    w = csv.writer(fh)
+    w.writerow(["source", "endpoint", "requests", "probes", "first_hit_retired_s", "last_hit_retired_s"])
+    for (source, ep), e in sorted(per.items()):
+        w.writerow([source, ep, e["requests"], e["probes"], round(e["first"], 1), round(e["last"], 1)])
+order = ["one_shot", "rescan_15s", "rescan_60s", "sensors", "scans"]
+for source in sorted({s for s, _ in per}, key=lambda s: order.index(s) if s in order else len(order)):
+    eps = [e for (s, _), e in per.items() if s == source]
+    usage = [e["last"] for e in eps]
+    req = sum(e["requests"] for e in eps)
+    probes = sum(e["probes"] for e in eps)
+    print(",".join(str(x) for x in [T, source, req + probes, req, probes, len(eps),
+          round(statistics.mean(usage), 1), round(max(usage), 1)]))
+PYEOF
+    if grep -q "^${T}," "$DECOY_CSV"; then
+        grep "^${T}," "$DECOY_CSV" | while IFS=, read -r _ src hits req probes eps umean umax; do
+            log_info "  decoys, ${src}: ${hits} hits (${req} requests, ${probes} probes) on ${eps} retired endpoint(s); last hit ${umean} s after retirement on average, at most ${umax} s"
+        done
+    else
+        log_info "  decoys: no hits (no endpoint retired during the run)"
+    fi
+
     # Checks: the static endpoint keeps the one-shot attacker on target, MTD makes it lose it
-    ONE_SHOT=$(grep "^${T},one_shot," "$ATTACK_CSV" | cut -d, -f12)
+    ONE_SHOT=$(grep "^${T},one_shot," "$ATTACK_CSV" | cut -d, -f13)
     if [ "$T" = "0" ] && [ "$ONE_SHOT" != "target_kept" ]; then
         log_error "  Without MTD the one-shot attacker should keep its target (got ${ONE_SHOT})!"
         BENCH_PASS=false
     elif [ "$T" != "0" ] && [ "$ROTS" -ge 1 ] && [ "$ONE_SHOT" != "target_lost" ]; then
         log_error "  With ${ROTS} rotation(s) the one-shot attacker should lose its target (got ${ONE_SHOT})!"
+        BENCH_PASS=false
+    fi
+    RETIRED=$(grep -c '^MTD_RETIRED ' "${RUN_DIR}/mtd_events.log" || true)
+    if [ "$T" != "0" ] && [ "${RETIRED:-0}" -ge 1 ] && ! grep -q "^${T},one_shot," "$DECOY_CSV"; then
+        log_error "  ${RETIRED} endpoint(s) retired, but the one-shot attacker never hit a decoy!"
         BENCH_PASS=false
     fi
     if [ "$(echo "$CLIENT_SUMMARY" | jq '.accepted')" -eq 0 ]; then
@@ -197,7 +267,7 @@ PYEOF
 done
 stop_bft_cluster
 
-log_info "Results: ${RUNS_CSV}, ${ATTACK_CSV} (raw files in ${RAW_DIR})"
+log_info "Results: ${RUNS_CSV}, ${ATTACK_CSV}, ${DECOY_CSV} (raw files in ${RAW_DIR})"
 if [ "$BENCH_PASS" = true ]; then
     log_success "MTD benchmark finished."
 else

@@ -115,7 +115,7 @@ eval_init() {
         mkdir -p "$BIN_DIR"
         log_info "Building the binaries into ${BIN_DIR}..."
         local cmd
-        for cmd in registry storage ingestion mtd_controller attacker bft_keygen bft_bench mtd_bench diversity_bench; do
+        for cmd in registry storage ingestion mtd_controller mtd_decoy attacker bft_keygen bft_bench mtd_bench diversity_bench; do
             (cd "$EVAL_ROOT" && go build -o "${BIN_DIR}/${cmd}" "./cmd/${cmd}") || {
                 log_error "Failed to build cmd/${cmd}"
                 exit 1

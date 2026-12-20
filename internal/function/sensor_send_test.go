@@ -62,6 +62,19 @@ func TestSendReadingFollowsRotation(t *testing.T) {
 		t.Errorf("Expected exactly one reading at the new gateway, got %d", received.Load())
 	}
 
+	// 1b. The cached endpoint is now a decoy (410 Gone): also a moved endpoint
+	decoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusGone)
+	}))
+	defer decoy.Close()
+	out = function.SendReading(resolver, client, key, decoy.URL, body)
+	if !out.Accepted() || !out.Retried || out.Endpoint != gateway.URL || out.FirstCode != http.StatusGone {
+		t.Errorf("Expected a 410 from a decoy to be retried on the new endpoint, got %+v", out)
+	}
+	if received.Load() != 2 {
+		t.Errorf("Expected the reading to reach the new gateway after the decoy, got %d readings", received.Load())
+	}
+
 	// 2. A 2xx on the first attempt is not retried
 	out = function.SendReading(resolver, client, key, gateway.URL, body)
 	if !out.Accepted() || out.Retried || out.Code != http.StatusOK {
@@ -88,7 +101,7 @@ func TestSendReadingFollowsRotation(t *testing.T) {
 	if out.Accepted() || out.Retried {
 		t.Errorf("Expected no retry for a pinned endpoint, got %+v", out)
 	}
-	if received.Load() != 2 {
-		t.Errorf("Expected 2 readings at the gateway in total, got %d", received.Load())
+	if received.Load() != 3 {
+		t.Errorf("Expected 3 readings at the gateway in total, got %d", received.Load())
 	}
 }

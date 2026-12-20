@@ -1,0 +1,8 @@
+source,endpoint,requests,probes,first_hit_retired_s,last_hit_retired_s
+one_shot,http://127.0.0.1:27895,9517,0,0.1,252.4
+rescan_15s,http://127.0.0.1:27895,479,0,0.0,12.8
+rescan_15s,http://127.0.0.1:27964,184,0,0.0,4.9
+rescan_60s,http://127.0.0.1:27895,468,0,0.0,12.5
+rescan_60s,http://127.0.0.1:27964,160,0,0.0,4.3
+scans,http://127.0.0.1:27895,20,20,12.5,238.8
+scans,http://127.0.0.1:27964,10,10,4.3,110.4

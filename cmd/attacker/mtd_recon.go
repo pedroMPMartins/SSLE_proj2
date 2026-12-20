@@ -171,10 +171,12 @@ func runMTDRecon(cfg Config) {
 	}
 }
 
-// staleSecond aggregates the outcome of one second of the stale-target attack.
+// staleSecond aggregates the outcome of one second of the stale-target attack. A 410 Gone
+// comes from the decoy kept on a retired endpoint (docs/design_mtd.md section 14): like a
+// connection error, it means the request did not reach the gateway.
 type staleSecond struct {
-	ok, rejected, connErr int
-	target                string
+	ok, rejected, connErr, decoy int
+	target                       string
 }
 
 func runMTDStale(cfg Config) {
@@ -243,6 +245,8 @@ func runMTDStale(cfg Config) {
 					switch {
 					case err != nil:
 						s.connErr++
+					case resp.StatusCode == http.StatusGone:
+						s.decoy++
 					case resp.StatusCode >= 200 && resp.StatusCode < 300:
 						s.ok++
 					default:
@@ -266,22 +270,23 @@ func runMTDStale(cfg Config) {
 	fmt.Println("==============================================================")
 	fmt.Println("  MTD Stale-Reconnaissance Attack Timeline")
 	fmt.Println("==============================================================")
-	fmt.Printf("  %-5s | %-8s | %-9s | %-10s | %s\n", "t(s)", "answered", "rejected", "conn_error", "target")
+	fmt.Printf("  %-5s | %-8s | %-9s | %-10s | %-5s | %s\n", "t(s)", "answered", "rejected", "conn_error", "decoy", "target")
 	lostAt := -1
-	totalAnswered, totalConn := 0, 0
+	totalAnswered, totalConn, totalDecoy := 0, 0, 0
 	for i, s := range seconds {
-		if s.ok+s.rejected+s.connErr == 0 {
+		if s.ok+s.rejected+s.connErr+s.decoy == 0 {
 			continue
 		}
-		fmt.Printf("  %-5d | %-8d | %-9d | %-10d | %s\n", i, s.ok+s.rejected, s.rejected, s.connErr, s.target)
+		fmt.Printf("  %-5d | %-8d | %-9d | %-10d | %-5d | %s\n", i, s.ok+s.rejected, s.rejected, s.connErr, s.decoy, s.target)
 		totalAnswered += s.ok + s.rejected
 		totalConn += s.connErr
-		if lostAt < 0 && s.connErr > 0 && s.ok+s.rejected == 0 {
+		totalDecoy += s.decoy
+		if lostAt < 0 && s.connErr+s.decoy > 0 && s.ok+s.rejected == 0 {
 			lostAt = i
 		}
 	}
 	fmt.Println("==============================================================")
-	fmt.Printf("STALE_ANSWERED=%d\nSTALE_CONN_ERRORS=%d\n", totalAnswered, totalConn)
+	fmt.Printf("STALE_ANSWERED=%d\nSTALE_CONN_ERRORS=%d\nSTALE_DECOY_ANSWERS=%d\n", totalAnswered, totalConn, totalDecoy)
 	if lostAt >= 0 {
 		fmt.Printf("STALE_RESULT=target_lost\nSTALE_TARGET_LOST_AT_SECS=%d\n", lostAt)
 	} else {

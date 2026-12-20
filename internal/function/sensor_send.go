@@ -31,10 +31,11 @@ func PostReading(client *http.Client, endpoint string, key []byte, jsonBody []by
 }
 
 // EndpointGone reports whether a send failed because the endpoint moved: a transport error
-// (connection refused or reset, timeout) or a gateway-level 502/503. Other errors, such as a
+// (connection refused or reset, timeout), a gateway-level 502/503, or a 410 Gone from the
+// decoy kept on a retired endpoint (docs/design_mtd.md section 14). Other errors, such as a
 // 504 from the BFT storage, are not retried elsewhere: the reading may still commit.
 func EndpointGone(code int, err error) bool {
-	return err != nil || code == http.StatusBadGateway || code == http.StatusServiceUnavailable
+	return err != nil || code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGone
 }
 
 // SendOutcome describes one reading sent with SendReading.

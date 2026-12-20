@@ -91,6 +91,8 @@ func (c *Controller) Handler() http.Handler {
 			"port_range":        []int{c.cfg.PortMin, c.cfg.PortMax},
 			"wazuh_rules":       c.cfg.WazuhRules,
 			"proactive_enabled": c.cfg.Interval > 0,
+			"decoy_secs":        c.cfg.DecoyTTL.Seconds(),
+			"decoys":            decoyInfos(c.Decoys()),
 		}
 		if c.cfg.Interval > 0 && !next.IsZero() {
 			resp["next_proactive_rotation"] = next.UTC().Format(time.RFC3339)
@@ -227,6 +229,22 @@ func contains(list []string, s string) bool {
 	return false
 }
 
+type decoyInfo struct {
+	URL       string    `json:"url"`
+	Member    string    `json:"member"`
+	ServiceID string    `json:"service_id"`
+	StartedAt time.Time `json:"started_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func decoyInfos(ds []Decoy) []decoyInfo {
+	out := make([]decoyInfo, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, decoyInfo{URL: d.URL, Member: d.Member, ServiceID: d.ServiceID, StartedAt: d.StartedAt, ExpiresAt: d.Expires})
+	}
+	return out
+}
+
 // metricsText renders the controller metrics (docs/design_mtd.md section 8).
 func (c *Controller) metricsText() string {
 	var sb strings.Builder
@@ -272,12 +290,23 @@ func (c *Controller) metricsText() string {
 		fmt.Fprintf(&sb, "mtd_triggers_total{source=%q,action=%q} %d\n", k[0], k[1], c.triggersTotal[k])
 	}
 
+	sb.WriteString("# HELP mtd_decoys_started_total Decoys started on retired endpoints\n")
+	sb.WriteString("# TYPE mtd_decoys_started_total counter\n")
+	fmt.Fprintf(&sb, "mtd_decoys_started_total %d\n", c.decoysStarted)
+	sb.WriteString("# HELP mtd_decoy_failures_total Decoys that failed to start\n")
+	sb.WriteString("# TYPE mtd_decoy_failures_total counter\n")
+	fmt.Fprintf(&sb, "mtd_decoy_failures_total %d\n", c.decoyFailures)
+
 	c.mu.Lock()
 	age := 0.0
 	if c.active != nil {
 		age = time.Since(c.active.StartedAt).Seconds()
 	}
+	activeDecoys := len(c.decoys)
 	c.mu.Unlock()
+	sb.WriteString("# HELP mtd_decoys_active Decoys currently listening on retired endpoints\n")
+	sb.WriteString("# TYPE mtd_decoys_active gauge\n")
+	fmt.Fprintf(&sb, "mtd_decoys_active %d\n", activeDecoys)
 	sb.WriteString("# HELP mtd_current_endpoint_age_seconds Time since the active endpoint started\n")
 	sb.WriteString("# TYPE mtd_current_endpoint_age_seconds gauge\n")
 	fmt.Fprintf(&sb, "mtd_current_endpoint_age_seconds %.3f\n", age)

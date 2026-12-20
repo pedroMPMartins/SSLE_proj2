@@ -84,6 +84,7 @@ Rotations are serialized; only one runs at a time.
 5. **Overlap.** For `MTD_OVERLAP_SECS` (default **10 s**), the old instance keeps serving normally, so clients holding a cached endpoint do not lose readings.
 6. **Drain and close.** The controller sends SIGTERM to the old instance. The instance stops accepting new connections and finishes in-flight requests within `MTD_DRAIN_SECS` (default **5 s**), using `http.Server.Shutdown`. After that it is killed and the port is closed.
 7. **Record.** Log `MTD_ROTATION old=<url/fqsn> new=<url/fqsn> trigger=<proactive|prometheus|wazuh|manual> reason=<alert name or rule id> duration_ms=<...>`, and update the metrics (section 8).
+8. **Decoy** (added with section 14). Right after the old instance stops, the controller starts a decoy on the same member and port for `MTD_DECOY_SECS` (default 300 s). It answers 410 Gone and logs who still uses the endpoint. No new instance is placed on a port that a decoy holds.
 
 Ingestion needs one change for this: handle SIGTERM with a graceful `Shutdown` instead of exiting immediately.
 
@@ -150,7 +151,7 @@ The temperature sensor and the diagnostics exporter:
 
 - cache the endpoint obtained from (signed) discovery;
 - **re-resolve** when the cache TTL expires (`INGEST_CACHE_TTL_SECS`, default 8 s). The default is kept below the 10 s overlap, so every client moves to the new endpoint before the old one closes;
-- **re-resolve and retry once immediately** on a connection error, a timeout or a 5xx from the cached endpoint.
+- **re-resolve and retry once immediately** on a connection error, a timeout or a 5xx from the cached endpoint. A 410 Gone from the decoy on a retired endpoint (section 14) is handled the same way.
 
 This keeps registry load at roughly one query per client per TTL, and keeps lost readings during a rotation measurable (expected: zero in the normal case). The pinned `INGEST_URL` and `STORAGE_URL` values are removed from `deploy.sh`.
 
@@ -164,7 +165,8 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
   - `mtd_current_endpoint_age_seconds`
   - `mtd_triggers_suppressed_total` (cooldown or coalesced)
   - `mtd_proactive_interval_seconds` and `mtd_proactive_jitter_seconds` (`T` and `J`)
-- `MTD_ROTATION` and `MTD_TRIGGER` log lines for Wazuh.
+  - `mtd_decoys_active`, `mtd_decoys_started_total` and `mtd_decoy_failures_total` (section 14)
+- `MTD_ROTATION` and `MTD_TRIGGER` log lines for Wazuh, and `MTD_DECOY_HIT` lines from the decoys.
 - An alert for an endpoint that has not rotated within its expected interval.
 
 ### 8.1 Monitoring and SIEM integration (implemented in phase 4)
@@ -201,7 +203,11 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
   | 100307 | 3 | old endpoint retired |
   | 100308 | 3 | trigger accepted, rotation starting |
   | 100309 | 10 | controller API called without a valid token (source IP) |
-- **Correlation.** `scripts/fcaps_event_correlator.py` links attack detections to reactive rotations, and reports alerts aimed at retired endpoints, rotation failures, late rotations, rotation storms, rejected API calls and rogue registry updates.
+  | 100310 | 5 | request or connection on a retired endpoint, answered by its decoy (section 14) |
+  | 100311 | 10 | 10 decoy hits from the same IP in 60 s (stale reconnaissance in use) |
+  | 100312 | 3 | decoy started, stopped or closed |
+  | 100313 | 5 | decoy failed to start |
+- **Correlation.** `scripts/fcaps_event_correlator.py` links attack detections to reactive rotations, and reports alerts aimed at retired endpoints, rotation failures, late rotations, rotation storms, rejected API calls and rogue registry updates. With the decoy logs it also reports stale reconnaissance (section 14.3).
 - **Project 1 defenses on rotated instances.** Every instance starts from the same `ingestion.env` (rate limit, input validation, blocklist, Shellshock filter, HMAC verification, access log), and every pool member runs a Wazuh agent with the `firewall-drop` response bound to `location all`. `test_runner.sh` step 8.7 rotates a gateway with the deployment settings and checks each defense on the new endpoint.
 
 
@@ -218,7 +224,7 @@ This keeps registry load at roughly one query per client per TTL, and keeps lost
 ## 10. Left out (limitations and future work)
 
 - **Build diversification** was first left out (only the network endpoint moved) and was then added as `TODO.md` section 9; see section 13. What it still leaves out is listed there.
-- **Detecting stale reconnaissance** (hits on retired endpoints). Left out to keep the design simple: a retired endpoint is a closed port, so a scan of it leaves no log. Only alerts that still name a retired endpoint are visible (rule 100306). Tracked in `TODO.md` section 10.
+- **Detecting stale reconnaissance** (hits on retired endpoints) was first left out: a retired endpoint was a closed port, so a scan of it left no log, and only alerts that still named a retired endpoint were visible (rule 100306). It was then added as `TODO.md` section 10; see section 14.
 - **Fast re-scanning.** An attacker who re-scans faster than `T` still finds the gateway; MTD raises the attacker's cost but does not eliminate it.
 - **Single active instance.** With one active instance, the controller and the pool are availability bottlenecks. Several active instances behind discovery would be the next step.
 - **Compromised sensors.** A compromised sensor can resolve the current endpoint, since it holds the discovery key.
@@ -274,7 +280,7 @@ Choices made while implementing the design, where it left room or where the code
 
 `scripts/run_mtd_benchmark.sh` (part of `scripts/run_evaluation.sh`) runs the controller (local backend) over the BFT storage (`n = 4`) once per proactive interval `T`: static endpoint (no MTD), then 10, 30, 60 and 120 s. The jitter is `J = T/3`, the ratio of the deployment's `T = 60 s`, `J = 20 s`; overlap (10 s) and drain (5 s) keep their defaults. Each run lasts `max(120 s, 3T)` and measures at the same time:
 
-- **Effectiveness.** Three attackers (`attacker -mode mtd-stale`) scan the gateway's port range and flood the address they found: one scans once, one re-scans every 15 s, one every 60 s. Attack success is the **reach rate**, the fraction of attack requests that reach a live ingestion instance. Any HTTP answer counts, including 401, 403 and 429, and including an old instance that is still draining. How fast reconnaissance goes stale is computed from the controller's event log: for each scan time `t`, it checks whether the endpoint active at `t` still serves at `t + age` (`results/csv/mtd_staleness.csv`). The one-shot attacker's timeline is the empirical cross-check.
+- **Effectiveness.** Three attackers (`attacker -mode mtd-stale`) scan the gateway's port range and flood the address they found: one scans once, one re-scans every 15 s, one every 60 s. Attack success is the **reach rate**, the fraction of attack requests that reach a live ingestion instance. Any HTTP answer counts, including 401, 403 and 429, and including an old instance that is still draining. A 410 Gone from a decoy (section 14) does not count: the request did not reach the gateway. How fast reconnaissance goes stale is computed from the controller's event log: for each scan time `t`, it checks whether the endpoint active at `t` still serves at `t + age` (`results/csv/mtd_staleness.csv`). The one-shot attacker's timeline is the empirical cross-check.
 - **Cost.** Five legitimate sensors (`cmd/mtd_bench -mode client`) each send one signed reading every 200 ms. They use the same code as `cmd/temperature` (`function.SendReading`: signed lookup cached for 8 s, re-resolve and retry once when the endpoint has moved). The run records readings lost and retried, their latency, latency by time since the last rotation (`results/csv/mtd_rotation_impact.csv`) and the rotation time (`duration_ms` of the `MTD_ROTATION` events).
 - **Registry load** (`scripts/run_scalability_benchmark.sh` section 4, `cmd/mtd_bench -mode registry-load`). `C = 10, 100, 1000, 5000` sensors each resolve the gateway once per TTL (8 s), and `S = 1, 10, 50` rotating services are re-registered every 30 s (signed register, then signed deregister, as the controller does). The output is the offered load (model `C/TTL + 2S/T` requests per second) against the achieved rate, lookup latency, errors and registry CPU.
 - **Storage on tmpfs.** The BFT storage behind the gateway keeps its databases on tmpfs, as in the BFT evaluation (`docs/design_bft.md` section 12), so that slow disk syncs on the shared host do not show up as a cost of rotations.
@@ -339,3 +345,72 @@ The base image half needs Incus: `scripts/run_diversity_incus_benchmark.sh`, run
 - **Few variants.** As noted in section 13.3, a pool of `N` members has `N` variants and two userlands, and the controller's alternation makes the next image predictable.
 - **Cost.** Building the variants costs one cold build plus about a second per Go-native variant, or about a minute per garble variant. The variants start more slowly than an ordinary build (median 6 to 17 ms against 6.3 ms in the measured run), and the build flags do not explain the spread, which is probably due to the random layout spreading the start-up code over more pages. This does not show in the rotation time, which the controller's 100 ms health polling dominates. Run-time throughput of the variants was not measured. Each image in the pool must also be patched and hardened separately.
 
+
+## 14. Decoys on retired endpoints (TODO section 10)
+
+Without decoys, a retired endpoint is a closed port. An attacker who keeps attacking it, or scanning it, gets connection refused and leaves no log anywhere. The defender only sees stale reconnaissance indirectly, when an alert still names a retired endpoint (rule 100306). A decoy on the retired endpoint turns that silence into evidence: who still uses the old address, and for how long after the rotation.
+
+### 14.1 Decoy
+
+- **Binary.** `cmd/mtd_decoy` is a separate, minimal program (`internal/mtd/decoy.go`). It contains none of the ingestion code, so a decoy cannot be exploited like the gateway it replaces, and an attacker gains nothing by reaching it. It answers every request with **410 Gone** (`{"error":"gone"}`) and closes the connection.
+- **Lifecycle.** After step 6 of the rotation (section 4), the controller starts the decoy through its backend on the member and port the instance just left:
+  - local backend: a child process;
+  - Incus backend: a transient systemd unit `ssle-mtd-decoy-<port>` in the member container, with `RuntimeMaxSec` as a second limit.
+
+  The decoy exits by itself after `MTD_DECOY_SECS` (default 300 s; 0 disables decoys). The controller also stops it at that time, and stops every decoy when it shuts down. No decoy is started for the endpoints it closes while shutting down.
+- **Ports.** A port held by a decoy is never chosen for a new instance, so the active gateway never shares a port with a decoy.
+- **Log.** One line per request, and one per connection that sends no request (a TCP connect scan):
+
+  `MTD_DECOY_HIT ts=<UTC> kind=request|probe method=POST path=/ingest src=<IP> endpoint=<retired URL> member=<pool member> service_id=<retired instance> retired_secs=<seconds since retirement> device=<device_id claimed in the body, or -> suppressed=<n>`
+
+  Values are reduced to one token without spaces or quotes, so a crafted path or device ID cannot forge fields. The decoy logs at most 20 lines per source per second (`DECOY_MAX_LINES_PER_SEC`). Requests over the cap are counted and reported as `suppressed=<n>` on that source's next line, so a flood cannot fill the disk. On exit it writes `MTD_DECOY_CLOSED` with its totals.
+- **Where the log goes.** On the deployment, the decoy writes to `/var/log/ssle/mtd_decoy.log` in the pool member, which the member's Wazuh agent reads (`deploy.sh`, `ossec.conf`). The pool members' firewall already opens the whole MTD port range. Locally (`run.sh`, `test_runner.sh`, the evaluation) the log is a file of the run. The controller's own decoy events (`MTD_DECOY_STARTED`, `MTD_DECOY_STOPPED`, `MTD_DECOY_FAILED`) go to its event log. `/status` lists the running decoys.
+- **Legitimate clients.** A sensor whose cached endpoint is now a decoy gets 410, re-resolves the gateway through the registry and resends at once (`function.EndpointGone`, section 7). The reading is not lost, and the sensor shows up in the decoy log only once per endpoint.
+
+### 14.2 Detection (Wazuh)
+
+The `ssle-mtd-event` decoder reads the decoy lines (`srcip`, `url`, `retired_endpoint`, `pool_member`, `retired_secs`, `decoy_kind`, `method`). The rules (table in section 8.1):
+
+- **100310** (level 5) fires on every hit;
+- **100311** (level 10) fires on 10 hits from the same IP within 60 s. A sensor that re-resolves after its first 410 does not reach this, while an attacker still working from old reconnaissance does.
+
+Both are **alert-only**: they are in no active-response list, which `scripts/check_monitoring.py` checks. Rotating on a decoy hit would let anyone who knows an old address force rotations at will (a rotation storm), and blocking the source would also block a sensor that has not re-resolved yet.
+
+### 14.3 Correlation
+
+`scripts/fcaps_event_correlator.py --decoy-log <file>` (repeatable, one per pool member) adds the incident **`MTD_STALE_RECONNAISSANCE`**. Sources are matched by IP. For every IP that hit a decoy, it reports, per retired endpoint:
+
+- when the endpoint became active and when it was retired (controller event log; for a retirement outside the window, from the hit's `retired_secs`);
+- when the IP was first seen while the endpoint was active (ingestion access log). The access log is shared by all instances and does not name the endpoint, so this is the IP's first request inside the endpoint's active window;
+- the first and last decoy hit, the requests and probes, and the **stale usage**: the time from the retirement to the last hit;
+- the age of the reconnaissance: last hit minus first sighting.
+
+Per IP, it also reports the unsigned registry lookups refused to it (registry access log, rule 100110), the device IDs it claimed, and whether it repeated its hits like rule 100311 or only had isolated hits (as a re-resolving client does). The incident names the repeating IPs. Its stage 4 actions record that the decoys answered and that nothing was rotated or blocked, and recommend investigating those IPs.
+
+### 14.4 Implementation decisions
+
+- **A separate binary, not an ingestion mode.** A decoy that ran the ingestion code would keep the attack surface of the instance it replaces on the retired port. The decoy has only an HTTP server that writes a line and answers 410.
+- **410 Gone**, rather than a silent drop or a fake success. A 410 tells legitimate clients to re-resolve at once, it does not pretend that data was accepted, and it gives the attacker no new information: the endpoint is known to them already.
+- **Lifetime.** 300 s covers several proactive periods (`T = 60 s`), long enough to see whether an attacker re-scans or keeps the old address. A decoy that stayed forever would keep a port and a process per rotation.
+- **Matching by IP.** IPs are what the decoys, the ingestion access log and the registry access log all record. The `device` field is kept as supporting evidence only, because the attacker chooses it.
+- **Local evaluation.** All clients share 127.0.0.1 locally, so the benchmark attributes hits by the device ID each client claims, and raises the per-source line cap (`MTD_DECOY_MAX_LINES_PER_SEC`, local backend only) so that every hit is logged.
+
+### 14.5 Evaluation
+
+`scripts/run_mtd_benchmark.sh` (section 12) runs every interval with decoys on (300 s). The attackers count a decoy's 410 as not reaching the gateway (`decoy_answers` in `results/csv/mtd_attack.csv`). From the decoy log of each run, `results/csv/mtd_decoy.csv` gives, per client and interval, the hits and the time from an endpoint's retirement to the client's last hit on it (mean and maximum over the endpoints it hit), plotted as `figures/mtd_decoy`. Results of the full run on the development laptop:
+
+- **Attackers who scan once keep using the old address until the end.** The one-shot attacker sent 3,200 to 9,500 requests per run to the decoy, and its last hit came 85 to 252 s after the retirement. That is the rest of the run in every case, so the real figure is "for as long as it is observed".
+- **Re-scanning attackers leave a retired endpoint after about one re-scan period.** The attacker that re-scans every 15 s stopped using a retired endpoint 3 to 9 s after its retirement on average (at most 14 s). The one that re-scans every 60 s stopped after 27 to 45 s (at most 46 s) when `T` was 10 to 60 s, and after 8 s at `T = 120 s`. The bound is about one re-scan period: the endpoint a re-scan finds can be replaced right after the scan, and the attacker keeps attacking it until its next re-scan, by which time it may already be retired.
+- **Legitimate sensors never reached a decoy.** Their 8 s cache is shorter than the 10 s overlap, so they move to the new endpoint while the old one still serves. Every reading was accepted with no retry, as without decoys.
+- **Scans show up too.** The re-scans' TCP connects and `/health` fingerprints on decoy ports were logged as 10 to 35 probes and as many requests per run (`scans`). Locally they cannot be attributed to one attacker, because they carry no device ID.
+- **No cost for the gateway.** Rotation time stayed at 107 to 114 ms on average, and no reading was lost at any `T`.
+
+The re-run moved the reach rates by up to 25 percentage points against the phase 5 run (`T = 10 s`: 14%, 26% and 58% for the one-shot, 60 s and 15 s attackers, against 15%, 31% and 57%). Rotation times are random (jitter `T/3`), and the attackers' reach depends on where the rotations fall within a run. For example, the `T = 120 s` run had 2 rotations this time instead of 3. The decoys do not change what reaches the gateway: before, the same requests failed with connection refused.
+
+### 14.6 Limitations
+
+- **IP attribution.** Several clients behind one NAT address look like one source. An attacker who changes IP between reconnaissance and attack breaks the link to the earlier reconnaissance, although the hits on the decoy are still logged and alerted.
+- **First sighting is approximate.** The ingestion access log does not name the instance, so the first sighting of an IP while an endpoint was active may come from a request to another endpoint that overlapped with it (the 10 s overlap).
+- **Bounded observation.** After `MTD_DECOY_SECS` the endpoint is a closed port again, so stale usage longer than the lifetime is not seen. In the evaluation, the one-shot attacker's usage is cut at the end of the run or at the decoy's lifetime, whichever comes first.
+- **Decoys reveal the rotation.** A 410 tells the attacker that the gateway moved, which they would learn from the connection errors anyway. A decoy that imitated the gateway would hide the rotation for longer, but it would have to accept fake readings or run gateway code, which the design avoids.
+- **Resources.** Each rotation adds one process (or systemd unit) and one port for the decoy's lifetime. With `T = 60 s` and 300 s decoys, about 5 decoys run at any time.

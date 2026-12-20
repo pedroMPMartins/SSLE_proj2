@@ -52,3 +52,11 @@
 100307	MTD_RETIRED ts=2026-12-19T12:02:15Z service_id=ingestion-mtd-2 url=http://10.120.80.22:23011 member=ssle-ingestion-p2 alive_secs=75.0
 100308	MTD_TRIGGER ts=2026-12-19T12:02:00Z source=wazuh reason="rule 100102 from ssle-ingestion-p2 (srcip 10.120.80.99)" action=rotating
 100309	MTD_TRIGGER ts=2026-12-19T12:04:00Z source=api path=/rotate src=10.120.80.99 action=rejected why=bad_token
+
+# Project 2: decoys on retired endpoints (mtd_decoy.log on the pool members, events in mtd_events.log)
+100310	MTD_DECOY_HIT ts=2026-12-19T12:05:00Z kind=request method=POST path=/ingest src=10.120.80.99 endpoint=http://10.120.80.22:23011 member=ssle-ingestion-p2 service_id=ingestion-mtd-2 retired_secs=42.5 device=bot-1 suppressed=0
+100310	MTD_DECOY_HIT ts=2026-12-19T12:05:01Z kind=probe method=- path=- src=10.120.80.99 endpoint=http://10.120.80.22:23011 member=ssle-ingestion-p2 service_id=ingestion-mtd-2 retired_secs=43.0 device=- suppressed=0
+100312	MTD_DECOY_STARTED ts=2026-12-19T12:02:15Z url=http://10.120.80.22:23011 member=ssle-ingestion-p2 service_id=ingestion-mtd-2 ttl_secs=300
+100312	MTD_DECOY_STOPPED ts=2026-12-19T12:07:15Z url=http://10.120.80.22:23011 member=ssle-ingestion-p2 service_id=ingestion-mtd-2 reason=expired
+100312	MTD_DECOY_CLOSED ts=2026-12-19T12:07:15Z endpoint=http://10.120.80.22:23011 member=ssle-ingestion-p2 service_id=ingestion-mtd-2 open_secs=300.0 requests=812 probes=3 sources=2
+100313	MTD_DECOY_FAILED ts=2026-12-19T12:02:15Z url=http://10.120.80.22:23011 member=ssle-ingestion-p2 service_id=ingestion-mtd-2 error="bind: address already in use"

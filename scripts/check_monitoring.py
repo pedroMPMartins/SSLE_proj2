@@ -415,7 +415,7 @@ def check_wazuh_structure(repo, decoders, rules):
         check(same and defined and alert_only,
               f"Active response {cmd} fires on rules {','.join(lists[0]) if lists else '-'} (same in ossec.conf and deploy.sh, all defined, no alert-only Project 2 rule)",
               f"Active response {cmd} rule lists are inconsistent: ossec.conf={tpl[cmd]} deploy.sh={dep[cmd]}")
-    for path in ("/var/log/ssle/bft_events.log", "/var/log/ssle/mtd/mtd_events.log"):
+    for path in ("/var/log/ssle/bft_events.log", "/var/log/ssle/mtd/mtd_events.log", "/var/log/ssle/mtd_decoy.log"):
         check(path in ossec and path in deploy, f"{path} is collected (ossec.conf template and deploy.sh)",
               f"{path} is not collected in both ossec.conf and deploy.sh")
 
@@ -459,6 +459,8 @@ def check_wazuh_frequency(emu_factory):
     lookup = lambda ip: f'{ip} - - [19/Dec/2026:12:00:00 +0000] "GET /services/ingestion HTTP/1.1" 403 87 "-" "curl/8.5.0"'
     supp = f'MTD_TRIGGER ts={ts} source=wazuh reason="rule 100102" action=suppressed why=cooldown'
     limited = lambda ip: f'{ip} - - [19/Dec/2026:12:00:00 +0000] "POST /ingest HTTP/1.1" 429 38 "-" "Go-http-client/1.1"'
+    decoy = lambda ip: (f"MTD_DECOY_HIT ts={ts} kind=request method=POST path=/ingest src={ip} endpoint=http://10.0.0.5:31337 "
+                        f"member=ssle-ingestion-p2 service_id=ingestion-mtd-2 retired_secs=12.0 device=- suppressed=0")
 
     scenarios = [
         ("Third divergent reply from the same replica fires 100205", run([div("r3")] * 3), "100205", True),
@@ -470,6 +472,9 @@ def check_wazuh_frequency(emu_factory):
         ("Unsigned lookups from different IPs do not fire 100111", run([lookup("10.0.0.%d" % i) for i in range(5)]), "100111", False),
         ("Fifth suppressed MTD trigger within 60s fires 100305", run([supp] * 5), "100305", True),
         ("Fifth HTTP 429 from the same IP fires 100106 (Project 1)", run([limited("10.0.0.9")] * 5), "100106", True),
+        ("Tenth decoy hit from the same IP within 60s fires 100311", run([decoy("10.0.0.9")] * 10, step=5), "100311", True),
+        ("One 410 per sensor (re-resolving after the first) does not fire 100311", run([decoy("10.0.0.%d" % i) for i in range(10)]), "100311", False),
+        ("Decoy hits spread over more than 60s do not fire 100311", run([decoy("10.0.0.9")] * 10, step=10), "100311", False),
     ]
     for name, fired, rule, expected in scenarios:
         got = rule in fired
@@ -506,7 +511,7 @@ def check_captured_logs(emu_factory, logs, expect):
             if rule:
                 fired[rule.id] = fired.get(rule.id, 0) + 1
                 fired_total[rule.id] = fired_total.get(rule.id, 0) + 1
-        is_event_log = name in ("bft_events", "mtd_events")
+        is_event_log = name in ("bft_events", "mtd_events", "mtd_decoy")
         if is_event_log:
             check(not undecoded, f"{name}: all {len(lines)} lines decoded; rules fired: {dict(sorted(fired.items()))}",
                   f"{name}: {len(undecoded)} lines not decoded, e.g. {undecoded[:2]}")

@@ -121,6 +121,8 @@ BFT_VIOLATION_REASONS = {
 BFT_LAG_THRESHOLD = 10           # requests behind the most advanced replica (BFTReplicaLagging)
 MTD_ROTATION_GRACE_SECS = 30     # MTDEndpointNotRotated: age > T + J + grace
 MTD_STORM_THRESHOLD = 5          # suppressed triggers in the window (Wazuh rule 100305)
+DECOY_REPEAT_HITS = 10           # decoy hits from one IP within DECOY_REPEAT_SECS (Wazuh rule 100311)
+DECOY_REPEAT_SECS = 60
 
 # Incident types, most severe first (the first one present becomes the root cause when the
 # ingestion access log and exporters show nothing)
@@ -133,6 +135,7 @@ INCIDENT_SEVERITY = [
     "MTD_ROTATION_STORM",
     "MTD_UNAUTHORIZED_API_CALL",
     "BFT_PRIMARY_FAILURE",
+    "MTD_STALE_RECONNAISSANCE",
     "MTD_STALE_TARGET_ATTACK",
     "REGISTRY_RECONNAISSANCE",
     "MTD_REACTIVE_ROTATION",
@@ -207,6 +210,28 @@ def read_mtd_events(path, since):
     return events
 
 
+def read_decoy_hits(paths, since):
+    """MTD_DECOY_HIT lines of the decoy logs (cmd/mtd_decoy, docs/design_mtd.md section 14)."""
+    hits = []
+    for path in paths or []:
+        for line in read_lines(path):
+            if not line.startswith("MTD_DECOY_HIT "):
+                continue
+            ev = parse_kv(line[len("MTD_DECOY_HIT "):])
+            ts = parse_ts(ev.get("ts"))
+            if ts is None or ts < since:
+                continue
+            try:
+                ev["_retired_secs"] = float(ev.get("retired_secs", "0"))
+                ev["_suppressed"] = int(ev.get("suppressed", "0"))
+            except ValueError:
+                continue
+            ev["_ts"] = ts
+            ev["_line"] = line.strip()
+            hits.append(ev)
+    return hits
+
+
 def read_access_log(path, since):
     """Apache combined access log entries: (src_ip, method, path, status, line)."""
     entries = []
@@ -221,7 +246,7 @@ def read_access_log(path, since):
             continue
         if ts < since:
             continue
-        entries.append({"src_ip": ip, "method": method, "path": uri, "status": int(status), "line": line.strip()})
+        entries.append({"src_ip": ip, "method": method, "path": uri, "status": int(status), "line": line.strip(), "ts": ts})
     return entries
 
 
@@ -332,7 +357,93 @@ def collect_mtd(cfg, since):
                 result["status"] = None
     result["events"] = read_mtd_events(cfg.get("event_log"), since)
     result["registry_forbidden"] = [e for e in read_access_log(cfg.get("registry_access_log"), since) if e["status"] == 403]
+    result["decoy_hits"] = read_decoy_hits(cfg.get("decoy_logs"), since)
+    # The ingestion access log is only needed to date the reconnaissance of decoy hit sources
+    result["ingestion_access"] = read_access_log(cfg.get("access_log"), since) if result["decoy_hits"] else []
     return result
+
+
+def iso(ts):
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts is not None else None
+
+
+def correlate_stale_reconnaissance(mtd):
+    """MTD_STALE_RECONNAISSANCE: who keeps using retired endpoints, and how old their reconnaissance is.
+
+    For every source IP that hit a decoy: when it was first seen while each endpoint was active
+    (ingestion access log; the log is shared by the instances, so this is the first request of
+    the IP inside the endpoint's active window), its unsigned registry discovery attempts, the
+    retirement time, the first and last decoy hits and the usage (last hit minus retirement).
+    """
+    hits = sorted(mtd.get("decoy_hits") or [], key=lambda h: h["_ts"])
+    if not hits:
+        return None
+    events = mtd["events"]
+    activated = {}
+    retired = {}
+    for ev in events:
+        if ev["event"] == "MTD_ROTATION" and ev.get("new"):
+            activated.setdefault(ev["new"], ev["_ts"])
+        elif ev["event"] == "MTD_RETIRED" and ev.get("url"):
+            retired.setdefault(ev["url"], ev["_ts"])
+    access = mtd.get("ingestion_access") or []
+    lookups = [e for e in mtd.get("registry_forbidden", []) if e["method"] == "GET" and e["path"].startswith("/services")]
+
+    sources = []
+    for ip in sorted(set(h.get("src", "?") for h in hits)):
+        mine = sorted((h for h in hits if h.get("src") == ip), key=lambda h: h["_ts"])
+        times = [h["_ts"] for h in mine]
+        # Same test as Wazuh rule 100311: DECOY_REPEAT_HITS logged hits within DECOY_REPEAT_SECS
+        repeated = any(times[i + DECOY_REPEAT_HITS - 1] - times[i] <= DECOY_REPEAT_SECS
+                       for i in range(len(times) - DECOY_REPEAT_HITS + 1))
+        endpoints = []
+        for ep in sorted(set(h.get("endpoint") for h in mine)):
+            eh = [h for h in mine if h.get("endpoint") == ep]
+            retired_at = retired.get(ep)
+            if retired_at is None:  # no controller event in the window: the decoy line carries it
+                retired_at = eh[0]["_ts"] - eh[0]["_retired_secs"]
+            active_from = activated.get(ep)
+            seen = [e["ts"] for e in access if e["src_ip"] == ip and (active_from is None or e["ts"] >= active_from - 1) and e["ts"] <= retired_at + 1]
+            requests = sum(1 + h["_suppressed"] for h in eh if h.get("kind") == "request")
+            probes = sum(1 + h["_suppressed"] for h in eh if h.get("kind") == "probe")
+            first_seen = min(seen) if seen else None
+            endpoints.append({
+                "endpoint": ep,
+                "member": eh[0].get("member"),
+                "active_from": iso(active_from),
+                "first_seen_while_active": iso(first_seen),
+                "retired_at": iso(retired_at),
+                "first_decoy_hit": iso(eh[0]["_ts"]),
+                "last_decoy_hit": iso(eh[-1]["_ts"]),
+                "requests": requests,
+                "probes": probes,
+                "stale_usage_secs": round(max(h["_retired_secs"] for h in eh), 1),
+                "reconnaissance_age_secs": round(eh[-1]["_ts"] - first_seen, 1) if first_seen is not None else None,
+            })
+        mine_lookups = [e for e in lookups if e["src_ip"] == ip]
+        sources.append({
+            "src_ip": ip,
+            "devices_claimed": sorted(set(h.get("device") for h in mine if h.get("device") not in (None, "-"))),
+            "hits": sum(1 + h["_suppressed"] for h in mine),
+            "repeated": repeated,
+            "assessment": ("persistent use of stale reconnaissance (Wazuh rule 100311)" if repeated
+                           else "isolated hits (consistent with a client that re-resolved the gateway)"),
+            "unsigned_registry_discovery": {"attempts": len(mine_lookups),
+                                            "first": iso(min(e["ts"] for e in mine_lookups)) if mine_lookups else None},
+            "max_stale_usage_secs": max(e["stale_usage_secs"] for e in endpoints),
+            "endpoints": endpoints,
+        })
+    persistent = [s for s in sources if s["repeated"]]
+    return {
+        "type": "MTD_STALE_RECONNAISSANCE",
+        "category": "Fault 2: retired endpoints still used (reconnaissance older than the last rotation)",
+        "source_ips": [s["src_ip"] for s in (persistent or sources)],
+        "sources": sources,
+        "max_stale_usage_secs": max(s["max_stale_usage_secs"] for s in sources),
+        "evidence_count": sum(s["hits"] for s in sources),
+        "evidence": [h["_line"] for h in hits[:1] + hits[-1:]],
+        "wazuh_rules": [100310, 100311] if persistent else [100310],
+    }
 
 
 def locate_replica(registry_url, replica_id):
@@ -498,6 +609,9 @@ def correlate_mtd(mtd, access_root_cause):
             "evidence": [ev["_line"] for ev in stale[-2:]],
             "wazuh_rules": [100306],
         })
+    stale_recon = correlate_stale_reconnaissance(mtd)
+    if stale_recon:
+        incidents.append(stale_recon)
     rejected = [ev for ev in events if ev["event"] == "MTD_TRIGGER" and ev.get("action") == "rejected"]
     if rejected:
         incidents.append({
@@ -577,6 +691,12 @@ def incident_actions(inc):
         return [
             {"type": "TRIGGER_IGNORED", "status": "AUTOMATIC", "description": "Alerts about retired endpoints do not cause rotations, so the attacker cannot force a rotation storm."},
         ]
+    if t == "MTD_STALE_RECONNAISSANCE":
+        return [
+            {"type": "DECOY_ANSWERED", "status": "AUTOMATIC", "description": "The decoys answered 410 Gone: no request reached an ingestion instance, and legitimate sensors re-resolve after their first 410."},
+            {"type": "NO_ROTATION", "status": "AUTOMATIC", "description": "Decoy hits are alert-only: they never trigger a rotation (no rotation storm) nor a firewall-drop (no blocked sensor)."},
+            {"type": "SOURCE_INVESTIGATION", "status": "RECOMMENDED", "description": "Investigate %s (stale reconnaissance used up to %.0fs after retirement)." % (", ".join(inc["source_ips"]), inc["max_stale_usage_secs"])},
+        ]
     if t == "MTD_UNAUTHORIZED_API_CALL":
         return [
             {"type": "TOKEN_CHECK", "status": "AUTOMATIC", "description": "The controller refused the call (bearer token required)."},
@@ -634,7 +754,7 @@ def run_fcaps_cycle(registry_url, health_exp_url, diag_exp_url, access_log_path,
     bft_cfg = bft_cfg or {}
     mtd_cfg = mtd_cfg or {}
     bft_enabled = bool(bft_cfg.get("replicas") or bft_cfg.get("event_logs") or bft_cfg.get("access_log"))
-    mtd_enabled = bool(mtd_cfg.get("controller") or mtd_cfg.get("event_log") or mtd_cfg.get("registry_access_log"))
+    mtd_enabled = bool(mtd_cfg.get("controller") or mtd_cfg.get("event_log") or mtd_cfg.get("registry_access_log") or mtd_cfg.get("decoy_logs"))
     since = time.time() - window_secs
 
     print(f"{CYAN}{BOLD}================================================================================{RESET}")
@@ -1030,6 +1150,8 @@ def main():
     parser.add_argument("--mtd-event-log", default=None, help="MTD controller event log (MTD_EVENT_LOG)")
     parser.add_argument("--registry-access-log", default=None,
                         help="Registry access log (rogue writes and unsigned lookups, HTTP 403)")
+    parser.add_argument("--decoy-log", action="append", default=[],
+                        help="Decoy log of retired endpoints (MTD_DECOY_LOG); repeat for several pool members")
     parser.add_argument("--window-secs", type=int, default=600,
                         help="Only correlate BFT and MTD events from the last N seconds (default 600)")
 
@@ -1052,6 +1174,8 @@ def main():
             "token": args.mtd_token,
             "event_log": args.mtd_event_log,
             "registry_access_log": args.registry_access_log,
+            "decoy_logs": args.decoy_log,
+            "access_log": args.access_log,
         },
         window_secs=args.window_secs,
     )

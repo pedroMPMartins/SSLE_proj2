@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,6 +38,46 @@ type Backend interface {
 	// Stop sends SIGTERM to the instance and waits at most drain for in-flight requests,
 	// then kills it. After Stop returns the port is closed.
 	Stop(inst *Instance, drain time.Duration) error
+}
+
+// Decoy is a decoy listener on a retired endpoint (docs/design_mtd.md section 14).
+type Decoy struct {
+	ServiceID string // service ID of the retired instance it stands in for
+	Member    string
+	Host      string
+	Port      int
+	URL       string
+	StartedAt time.Time
+	Expires   time.Time
+
+	handle any // backend-specific state
+}
+
+// DecoyBackend is implemented by backends that can keep a decoy on a retired endpoint.
+type DecoyBackend interface {
+	// StartDecoy starts a decoy on the member and port of inst (just stopped), which exits by
+	// itself after ttl.
+	StartDecoy(inst *Instance, retiredAt time.Time, ttl time.Duration) (*Decoy, error)
+	// StopDecoy stops a decoy early (controller shutdown); a decoy that already exited is fine.
+	StopDecoy(d *Decoy)
+}
+
+// decoyEnv is the environment of a decoy process (cmd/mtd_decoy). maxLines > 0 overrides the
+// decoy's cap on hit lines per source and second.
+func decoyEnv(inst *Instance, retiredAt time.Time, ttl time.Duration, logPath string, maxLines int) []string {
+	env := []string{
+		"PORT=" + strconv.Itoa(inst.Port),
+		"DECOY_SECS=" + strconv.FormatFloat(ttl.Seconds(), 'f', 1, 64),
+		"DECOY_LOG=" + logPath,
+		"DECOY_ENDPOINT=" + inst.URL,
+		"DECOY_MEMBER=" + inst.Member,
+		"DECOY_SERVICE_ID=" + inst.ServiceID,
+		"DECOY_RETIRED_AT=" + strconv.FormatFloat(float64(retiredAt.UnixNano())/1e9, 'f', 3, 64),
+	}
+	if maxLines > 0 {
+		env = append(env, "DECOY_MAX_LINES_PER_SEC="+strconv.Itoa(maxLines))
+	}
+	return env
 }
 
 // LoadEnvFile reads KEY=VALUE lines (blank lines and lines starting with # are skipped).

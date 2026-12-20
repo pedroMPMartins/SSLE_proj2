@@ -38,6 +38,10 @@ type fakeBackend struct {
 	servers  map[string]*http.Server
 	stopped  []string
 	accepted atomic.Int64
+
+	decoyLog      lockedBuffer
+	decoysStarted int
+	decoysRunning int
 }
 
 func newFakeBackend(pool ...string) *fakeBackend {
@@ -98,6 +102,40 @@ func (b *fakeBackend) Stop(inst *Instance, drain time.Duration) error {
 		srv.Shutdown(ctx)
 	}
 	return nil
+}
+
+// StartDecoy implements DecoyBackend with a real decoy server on the port the instance left.
+func (b *fakeBackend) StartDecoy(inst *Instance, retiredAt time.Time, ttl time.Duration) (*Decoy, error) {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", inst.Port))
+	if err != nil {
+		return nil, err
+	}
+	ds := NewDecoyServer(DecoyConfig{Endpoint: inst.URL, Member: inst.Member, ServiceID: inst.ServiceID, RetiredAt: retiredAt, Log: &b.decoyLog})
+	srv := &http.Server{Handler: ds, ConnState: ds.ConnState}
+	go srv.Serve(l)
+	b.mu.Lock()
+	b.decoysStarted++
+	b.decoysRunning++
+	b.mu.Unlock()
+	now := time.Now()
+	return &Decoy{ServiceID: inst.ServiceID, Member: inst.Member, Host: inst.Host, Port: inst.Port, URL: inst.URL,
+		StartedAt: now, Expires: now.Add(ttl), handle: srv}, nil
+}
+
+// StopDecoy implements DecoyBackend.
+func (b *fakeBackend) StopDecoy(d *Decoy) {
+	if srv, ok := d.handle.(*http.Server); ok {
+		srv.Close()
+		b.mu.Lock()
+		b.decoysRunning--
+		b.mu.Unlock()
+	}
+}
+
+func (b *fakeBackend) decoyCounts() (started, running int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.decoysStarted, b.decoysRunning
 }
 
 func (b *fakeBackend) running() int {
@@ -763,4 +801,142 @@ func freePort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+// TestRetiredEndpointGetsDecoy checks the decoy lifecycle (docs/design_mtd.md section 14): the
+// retired endpoint answers 410 Gone and logs hits until the decoy expires, then closes.
+func TestRetiredEndpointGetsDecoy(t *testing.T) {
+	events := &lockedBuffer{}
+	env := newTestEnv(t, func(c *Config) {
+		c.EventLog = events
+		c.DecoyTTL = 700 * time.Millisecond
+	})
+	old := env.ctrl.Active()
+	if _, err := env.ctrl.Rotate(TriggerManual, "decoy test"); err != nil {
+		t.Fatalf("Rotation failed: %v", err)
+	}
+	waitFor(t, "the decoy on the retired endpoint", 2*time.Second, func() bool {
+		return hasEvent(events.String(), "MTD_DECOY_STARTED", " url="+old.URL+" ")
+	})
+	resp, err := http.Post(old.URL+"/ingest", "application/json", strings.NewReader(`{"device_id":"stale-bot"}`))
+	if err != nil {
+		t.Fatalf("The decoy does not answer: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusGone {
+		t.Errorf("Expected 410 Gone from the decoy, got %d", resp.StatusCode)
+	}
+	if !strings.Contains(env.backend.decoyLog.String(), "kind=request method=POST path=/ingest src=127.0.0.1 endpoint="+old.URL) ||
+		!strings.Contains(env.backend.decoyLog.String(), "device=stale-bot") {
+		t.Errorf("The decoy did not log the hit:\n%s", env.backend.decoyLog.String())
+	}
+	if ds := env.ctrl.Decoys(); len(ds) != 1 || ds[0].URL != old.URL {
+		t.Errorf("Expected one decoy on %s, got %+v", old.URL, ds)
+	}
+	if m := env.ctrl.metricsText(); !strings.Contains(m, "mtd_decoys_active 1") || !strings.Contains(m, "mtd_decoys_started_total 1") {
+		t.Errorf("Decoy metrics missing:\n%s", m)
+	}
+
+	waitFor(t, "the decoy to expire", 3*time.Second, func() bool {
+		return hasEvent(events.String(), "MTD_DECOY_STOPPED", " url="+old.URL+" ")
+	})
+	if reachable(old.URL) {
+		t.Errorf("The retired endpoint must be closed once its decoy expired")
+	}
+	if !hasEvent(events.String(), "MTD_DECOY_STOPPED", " reason=expired") || len(env.ctrl.Decoys()) != 0 {
+		t.Errorf("Expected the decoy to be removed as expired:\n%s", events.String())
+	}
+	if _, running := env.backend.decoyCounts(); running != 0 {
+		t.Errorf("Expected no running decoy, got %d", running)
+	}
+}
+
+// hasEvent reports whether an event line with the given name contains substr.
+func hasEvent(log, name, substr string) bool {
+	for _, line := range strings.Split(log, "\n") {
+		if strings.HasPrefix(line, name+" ") && strings.Contains(line, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// A port held by a decoy is never chosen for a new instance.
+func TestPickTargetSkipsDecoyPorts(t *testing.T) {
+	c := New(Config{Backend: newFakeBackend("p1", "p2"), PortMin: 30000, PortMax: 30002})
+	c.decoys[&Decoy{Port: 30000}] = true
+	c.decoys[&Decoy{Port: 30002}] = true
+	for i := 0; i < 50; i++ {
+		if _, port := c.pickTarget(nil); port != 30001 {
+			t.Fatalf("Picked port %d, held by a decoy", port)
+		}
+	}
+}
+
+// Stop removes every decoy and puts none on the endpoints it closes at shutdown.
+func TestStopRemovesDecoys(t *testing.T) {
+	env := newTestEnv(t, func(c *Config) { c.DecoyTTL = time.Minute })
+	env.ctrl.Rotate(TriggerManual, "first")
+	waitFor(t, "the first decoy", 2*time.Second, func() bool { return len(env.ctrl.Decoys()) == 1 })
+	env.ctrl.Rotate(TriggerManual, "second (leaves a draining instance)")
+	env.ctrl.Stop()
+	started, running := env.backend.decoyCounts()
+	if started != 1 || running != 0 {
+		t.Errorf("Expected exactly the first decoy, stopped at shutdown; got %d started, %d running", started, running)
+	}
+}
+
+func TestLocalBackendStartsDecoyOnRetiredPort(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nenv | grep -E '^(PORT|DECOY_)' | sort > " + dir + "/env\nexec sleep 30\n"
+	if err := os.WriteFile(dir+"/mtd_decoy", []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &LocalBackend{DecoyBinary: dir + "/mtd_decoy", DecoyLog: dir + "/decoy.log", DecoyMaxLinesPerSec: 500}
+	inst := &Instance{ServiceID: "ingestion-old", Member: "p2", Host: "127.0.0.1", Port: 31337, URL: "http://127.0.0.1:31337"}
+	d, err := b.StartDecoy(inst, time.Unix(1797768000, 0), 90*time.Second)
+	if err != nil {
+		t.Fatalf("StartDecoy failed: %v", err)
+	}
+	defer b.StopDecoy(d)
+	waitFor(t, "the decoy environment", 2*time.Second, func() bool {
+		data, _ := os.ReadFile(dir + "/env")
+		return strings.Contains(string(data), "PORT=31337")
+	})
+	data, _ := os.ReadFile(dir + "/env")
+	for _, want := range []string{"DECOY_ENDPOINT=http://127.0.0.1:31337", "DECOY_LOG=" + dir + "/decoy.log", "DECOY_MEMBER=p2",
+		"DECOY_RETIRED_AT=1797768000.000", "DECOY_SECS=90.0", "DECOY_SERVICE_ID=ingestion-old", "DECOY_MAX_LINES_PER_SEC=500"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("Decoy environment missing %q:\n%s", want, data)
+		}
+	}
+	if d.Port != 31337 || d.Expires.Sub(d.StartedAt) != 90*time.Second {
+		t.Errorf("Unexpected decoy record: %+v", d)
+	}
+}
+
+func TestIncusBackendDecoyCommands(t *testing.T) {
+	var calls []string
+	b := &IncusBackend{Run: func(name string, args ...string) ([]byte, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		return nil, nil
+	}}
+	inst := &Instance{ServiceID: "ingestion-old", Member: "ssle-ingestion-p3", Port: 41000, URL: "http://10.0.0.7:41000"}
+	d, err := b.StartDecoy(inst, time.Unix(1797768000, 0), 300*time.Second)
+	if err != nil {
+		t.Fatalf("StartDecoy failed: %v", err)
+	}
+	for _, want := range []string{
+		"incus exec ssle-ingestion-p3 -- systemd-run", "--unit=ssle-mtd-decoy-41000", "--property=RuntimeMaxSec=305",
+		"--setenv=PORT=41000", "--setenv=DECOY_LOG=/var/log/ssle/mtd_decoy.log", "--setenv=DECOY_ENDPOINT=http://10.0.0.7:41000",
+		"/usr/local/bin/mtd_decoy",
+	} {
+		if !strings.Contains(calls[0], want) {
+			t.Errorf("Decoy command missing %q: %s", want, calls[0])
+		}
+	}
+	b.StopDecoy(d)
+	if !strings.Contains(calls[1], "systemctl stop ssle-mtd-decoy-41000") {
+		t.Errorf("Expected the decoy unit to be stopped, got %s", calls[1])
+	}
 }

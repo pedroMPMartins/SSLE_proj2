@@ -80,9 +80,12 @@
   /var/log/ssle/mtd/mtd_events.log, e.g.
     MTD_ROTATION ts=2026-12-19T12:00:00Z seq=3 trigger=wazuh reason="rule 100102 ..." old=http://... old_fqsn=... new=http://... new_fqsn=... duration_ms=812 attempts=1 new_image=debian-12 new_variant=v1a2b3c4d
     MTD_TRIGGER ts=2026-12-19T12:00:05Z source=prometheus reason="IngestionRequestFlood ..." action=suppressed why=cooldown
+  The decoys kept on retired endpoints (cmd/mtd_decoy, docs/design_mtd.md section 14) write to
+  /var/log/ssle/mtd_decoy.log on the pool member, read by its agent, e.g.
+    MTD_DECOY_HIT ts=2026-12-19T12:05:00Z kind=request method=POST path=/ingest src=10.120.80.99 endpoint=http://... member=ssle-ingestion-p2 service_id=ingestion-mtd-2 retired_secs=42.5 device=bot-1 suppressed=0
 -->
 <decoder name="ssle-mtd-event">
-  <prematch type="pcre2">^MTD_(?:ROTATION|ROTATION_FAILED|TRIGGER|RETIRED) ts=</prematch>
+  <prematch type="pcre2">^MTD_(?:ROTATION|ROTATION_FAILED|TRIGGER|RETIRED|DECOY_\w+) ts=</prematch>
 </decoder>
 
 <decoder name="ssle-mtd-event">
@@ -144,4 +147,17 @@
   <parent>ssle-mtd-event</parent>
   <regex type="pcre2"> path=(\S+) src=(\S+)</regex>
   <order>url, srcip</order>
+</decoder>
+
+<!-- Decoys on retired endpoints (docs/design_mtd.md section 14) -->
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> kind=(\S+) method=(\S+)</regex>
+  <order>decoy_kind, method</order>
+</decoder>
+
+<decoder name="ssle-mtd-event">
+  <parent>ssle-mtd-event</parent>
+  <regex type="pcre2"> endpoint=(\S+) member=(\S+) service_id=\S+ retired_secs=([\d.]+)</regex>
+  <order>retired_endpoint, pool_member, retired_secs</order>
 </decoder>

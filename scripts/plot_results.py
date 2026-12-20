@@ -9,6 +9,8 @@ run_diversity_incus_benchmark.sh from <results>/csv, derives
                                still reaches the gateway at t + age (from the rotation logs)
   csv/mtd_rotation_impact.csv  legitimate readings by time since the last rotation
 
+(csv/mtd_decoy.csv, from run_mtd_benchmark.sh, is plotted as figures/mtd_decoy.)
+
 and writes every figure as PDF (for the LaTeX report) and PNG (preview) to <results>/figures.
 A figure whose input CSV is missing is skipped with a warning, so each benchmark can be run
 on its own.
@@ -449,7 +451,7 @@ def mtd_figures(csvdir, figdir):
         tl = read_csv(os.path.join(raw, f"mtd_attack_T{T}_one_shot.csv"))
         if not tl:
             continue
-        frac = [num(t["answered"]) / max(num(t["answered"]) + num(t["conn_errors"]), 1) for t in tl]
+        frac = [num(t["answered"]) / max(num(t["answered"]) + num(t["conn_errors"]) + num(t.get("decoy_answers", 0)), 1) for t in tl]
         ax.step([int(t["t_s"]) for t in tl], frac, where="post", color=SERIES[j], label=f"T = {T} s")
     ax.set_xlabel("seconds since the scan")
     ax.set_ylabel("requests reaching the gateway")
@@ -716,6 +718,54 @@ def diversity_incus(csvdir, figdir):
     save(fig, figdir, "diversity_incus")
 
 
+def mtd_decoy(csvdir, figdir):
+    """Decoys on retired endpoints (docs/design_mtd.md section 14): how long each client kept
+    using a retired endpoint after its retirement, and how many hits the decoys logged."""
+    rows = read_csv(os.path.join(csvdir, "mtd_decoy.csv"))
+    if not rows:
+        return warn("mtd_decoy.csv missing or empty: skipping the decoy figure")
+    intervals = sorted({int(num(r["interval_s"])) for r in rows})
+    # Same colors as mtd_attack_reach for the attackers; the sensors take the fourth slot
+    sources = [("one_shot", "attacker, scans once", SERIES[0]), ("rescan_60s", "attacker, re-scans every 60 s", SERIES[1]),
+               ("rescan_15s", "attacker, re-scans every 15 s", SERIES[2]), ("sensors", "legitimate sensors", SERIES[3])]
+    sources = [s for s in sources if any(r["source"] == s[0] for r in rows)]
+    get = lambda T, src: next((r for r in rows if int(num(r["interval_s"])) == T and r["source"] == src), None)
+    fig, axes = plt.subplots(1, 2, figsize=(10.4, 3.5), gridspec_kw={"wspace": 0.3})
+    width = 0.8 / len(sources)
+    for j, (key, label, color) in enumerate(sources):
+        xs = [i + (j - (len(sources) - 1) / 2) * width for i in range(len(intervals))]
+        mean = [num(get(T, key)["usage_mean_s"]) if get(T, key) else 0 for T in intervals]
+        top = [num(get(T, key)["usage_max_s"]) if get(T, key) else 0 for T in intervals]
+        hits = [num(get(T, key)["requests"]) if get(T, key) else 0 for T in intervals]
+        axes[0].bar(xs, mean, width=width - 0.03, color=color, label=label)
+        axes[0].scatter(xs, top, marker="_", s=90, color=TEXT, linewidths=1.4, zorder=3)
+        for x, m, t in zip(xs, mean, top):
+            if m > 0:
+                axes[0].annotate(f"{m:.0f}" if m >= 1 else f"{m:.1f}", (x, t), textcoords="offset points", xytext=(0, 3),
+                                 ha="center", fontsize=6.5, color=TEXT)
+        axes[1].bar(xs, [h if h > 0 else float("nan") for h in hits], width=width - 0.03, color=color)
+        for x, h in zip(xs, hits):
+            if h > 0:
+                axes[1].annotate(f"{h:.0f}", (x, h), textcoords="offset points", xytext=(0, 2), ha="center", fontsize=6.5, color=TEXT)
+    axes[0].scatter([], [], marker="_", s=90, color=TEXT, linewidths=1.4, label="longest on one endpoint")
+    axes[0].set_ylabel("last hit after retirement (s)")
+    axes[0].set_title("Retired endpoint still in use (mean per endpoint)", loc="left", fontsize=10)
+    axes[1].set_yscale("log")
+    axes[1].set_ylim(bottom=1, top=max(num(r["requests"]) for r in rows) * 3)
+    axes[1].yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    axes[1].set_ylabel("requests answered by decoys (410)")
+    axes[1].set_title("Decoy hits per client (log scale)", loc="left", fontsize=10)
+    for ax in axes:
+        ax.set_xticks(range(len(intervals)))
+        ax.set_xticklabels([f"{T} s" for T in intervals])
+        ax.set_xlabel("proactive rotation interval T (jitter T/3)")
+        ax.grid(axis="x", visible=False)
+    axes[0].set_ylim(bottom=0)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels), bbox_to_anchor=(0.5, -0.08), fontsize=8)
+    save(fig, figdir, "mtd_decoy")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--results", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results"))
@@ -730,6 +780,7 @@ def main():
     bft_scalability(csvdir, figdir)
     storage_baseline(csvdir, figdir)
     mtd_figures(csvdir, figdir)
+    mtd_decoy(csvdir, figdir)
     registry_load(csvdir, figdir)
     diversity_gadgets(csvdir, figdir)
     diversity_cost(csvdir, figdir)

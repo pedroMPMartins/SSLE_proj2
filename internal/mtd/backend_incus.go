@@ -23,6 +23,9 @@ type IncusBackend struct {
 	Binary  string   // ingestion binary inside the containers (default /usr/local/bin/ingestion)
 	EnvFile string   // environment file inside the containers (default /etc/ssle/ingestion.env)
 	Run     CommandRunner
+
+	DecoyBinary string // decoy binary inside the containers (default /usr/local/bin/mtd_decoy)
+	DecoyLog    string // decoy log inside the containers (default /var/log/ssle/mtd_decoy.log)
 }
 
 type incusHandle struct {
@@ -113,6 +116,46 @@ func (b *IncusBackend) Start(member string, port int, serviceID string) (*Instan
 		StartedAt:  time.Now(),
 		handle:     &incusHandle{unit: unit},
 	}, nil
+}
+
+func decoyUnitName(port int) string { return "ssle-mtd-decoy-" + strconv.Itoa(port) }
+
+// StartDecoy implements DecoyBackend: a transient unit in the member container, on the port
+// the instance just left. systemd also stops it after the lifetime (RuntimeMaxSec), in case
+// the decoy itself does not exit.
+func (b *IncusBackend) StartDecoy(inst *Instance, retiredAt time.Time, ttl time.Duration) (*Decoy, error) {
+	binary := b.DecoyBinary
+	if binary == "" {
+		binary = "/usr/local/bin/mtd_decoy"
+	}
+	logPath := b.DecoyLog
+	if logPath == "" {
+		logPath = "/var/log/ssle/mtd_decoy.log"
+	}
+	args := []string{"exec", inst.Member, "--", "systemd-run",
+		"--unit=" + decoyUnitName(inst.Port),
+		"--collect",
+		"--property=RuntimeMaxSec=" + strconv.Itoa(int(ttl.Seconds())+5),
+	}
+	for _, kv := range decoyEnv(inst, retiredAt, ttl, logPath, 0) {
+		args = append(args, "--setenv="+kv)
+	}
+	args = append(args, binary)
+	if _, err := b.run(args...); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	return &Decoy{ServiceID: inst.ServiceID, Member: inst.Member, Host: inst.Host, Port: inst.Port, URL: inst.URL,
+		StartedAt: now, Expires: now.Add(ttl), handle: decoyUnitName(inst.Port)}, nil
+}
+
+// StopDecoy implements DecoyBackend.
+func (b *IncusBackend) StopDecoy(d *Decoy) {
+	unit, ok := d.handle.(string)
+	if !ok {
+		return
+	}
+	b.run("exec", d.Member, "--", "timeout", "5", "systemctl", "stop", unit)
 }
 
 // Stop implements Backend. systemctl stop sends SIGTERM and waits; the instance drains for
