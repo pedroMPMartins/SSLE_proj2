@@ -2156,6 +2156,42 @@ else
     FAILED_STEPS+=("Monitoring: Wazuh Alert View (--alerts-only)")
 fi
 
+# The demo against the Incus deployment (run_on_deploy.sh) needs Incus, Prometheus and Wazuh, so
+# only what runs without them is checked here: syntax, help, and the pre-flight refusal when the
+# Incus daemon is not reachable (a stub 'incus' that always fails is put first in PATH, so a real
+# deployment on this machine is never touched).
+log_info "9.6 Checking run_on_deploy.sh offline (syntax, --help, pre-flight without Incus)..."
+DEPLOY_DEMO_OK=true
+if ! bash -n run_on_deploy.sh 2>"${TEST_TMP_DIR}/run_on_deploy_syntax.txt"; then
+    log_error "run_on_deploy.sh has a syntax error:"
+    cat "${TEST_TMP_DIR}/run_on_deploy_syntax.txt"
+    DEPLOY_DEMO_OK=false
+fi
+HELP_RC=0
+./run_on_deploy.sh --help > "${TEST_TMP_DIR}/run_on_deploy_help.txt" 2>&1 || HELP_RC=$?
+if [ "$HELP_RC" -ne 0 ] || ! grep -q '^Usage: ./run_on_deploy.sh' "${TEST_TMP_DIR}/run_on_deploy_help.txt"; then
+    log_error "run_on_deploy.sh --help exited ${HELP_RC} or printed no usage line."
+    DEPLOY_DEMO_OK=false
+fi
+STUB_DIR="${TEST_TMP_DIR}/incus_stub"
+mkdir -p "$STUB_DIR"
+printf '#!/bin/sh\nexit 1\n' > "${STUB_DIR}/incus"
+chmod +x "${STUB_DIR}/incus"
+PREFLIGHT_RC=0
+PATH="${STUB_DIR}:${PATH}" DEPLOY_DEMO_DIR="${TEST_TMP_DIR}/deploy_demo" ./run_on_deploy.sh --auto \
+    > "${TEST_TMP_DIR}/run_on_deploy_preflight.txt" 2>&1 || PREFLIGHT_RC=$?
+if [ "$PREFLIGHT_RC" -ne 1 ] || ! grep -q 'Incus daemon is not reachable' "${TEST_TMP_DIR}/run_on_deploy_preflight.txt"; then
+    log_error "run_on_deploy.sh without a reachable Incus exited ${PREFLIGHT_RC} (expected 1 with a clear message):"
+    cat "${TEST_TMP_DIR}/run_on_deploy_preflight.txt"
+    DEPLOY_DEMO_OK=false
+fi
+if [ "$DEPLOY_DEMO_OK" = true ]; then
+    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, and it refuses to start without Incus (exit 1)."
+else
+    OVERALL_SUCCESS=false
+    FAILED_STEPS+=("Demo Script for the Incus Deployment (run_on_deploy.sh)")
+fi
+
 
 # ------------------------------------------------------------------------------
 # Step 10: Quantitative Scalability & Performance Benchmarks

@@ -15,13 +15,14 @@ This is the system developed for the second project of the SSLE course (Security
 
 - **[readme.md](readme.md)**: this document.
 
-- **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**: Project 2 demo runbook: how to run and read `run.sh`, what each scene proves, known quirks, and how to show Prometheus and Wazuh on the Incus deployment.
+- **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**: Project 2 demo runbook: how to run and read `run.sh`, what each scene proves, known quirks, and how to run the same scenarios on the Incus deployment (`run_on_deploy.sh`).
 
 - **[deploy.sh](deploy.sh)**: master Incus orchestrator deploying all 7 microservices, Prometheus monitoring, and Wazuh SIEM into Linux containers.
 
 - **[cleanup.sh](cleanup.sh)**: master Incus teardown script that cleanly stops and removes all containers and shared host volumes.
 
 - **[run.sh](run.sh)**: the demo: starts the full system on localhost and runs every scenario end to end (BFT faults, MTD rotation, attacks and decoys, Project 1 defenses on the moving gateway, Prometheus, Wazuh alerts of the run, FCAPS). Each command is shown as run with its unmodified output, and the summary is computed from the checks.
+- **[run_on_deploy.sh](run_on_deploy.sh)**: the same scenarios against the Incus deployment of `deploy.sh`, with the real Wazuh alerts and active responses (firewall-drop, mtd-rotate), Prometheus alerts, Alertmanager rotating the gateway, and the Ubuntu/Debian pool. Attacks come from throw-away `ssle-atk-*` containers; output conventions as in `run.sh`.
 
 - **[test_runner.sh](test_runner.sh)**: automated isolated CI regression test runner. Runs all 9 validation stages across dedicated high-range ports, including the BFT storage fault tolerance stage (4 local replicas).
 

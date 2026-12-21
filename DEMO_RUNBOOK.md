@@ -12,6 +12,8 @@
 The whole demo is one script, `./run.sh`. It starts the system as local processes on
 `127.0.0.1`, runs every scenario end to end, checks each result, and prints a summary computed
 from those checks. It needs no input while it runs, so it can be recorded as it is.
+`./run_on_deploy.sh` runs the same scenarios against the Incus deployment, with the real Wazuh
+and Prometheus reacting (section 4).
 
 | Part | What it shows | Scenes |
 | :--- | :--- | :--- |
@@ -189,17 +191,88 @@ passed.
 
 ---
 
-## 4. The Incus deployment (Prometheus and Wazuh reacting)
+## 4. The Incus deployment: `run_on_deploy.sh`
 
-`run.sh` is local only. To show the real Prometheus and Wazuh react:
+`run_on_deploy.sh` runs the same scenarios against the system that `deploy.sh` built. Here the
+reactions are real: Wazuh alerts and active responses (firewall-drop on every agent, mtd-rotate
+on the manager), Prometheus alerts, Alertmanager calling the controller, and Ubuntu and Debian
+pool members. Its output follows the same conventions as `run.sh` (section 1.1).
 
 ```bash
 ./build_binaries.sh
-./deploy.sh                    # registry, 4 replicas, 3 pool members, controller, Prometheus, Wazuh
-                               # ends with the addresses of the dashboards and logs
+./deploy.sh                       # registry, 4 replicas, pool, controller, Prometheus, Wazuh
+./run_on_deploy.sh                # on the Incus host, from the same repository
+./run_on_deploy.sh --auto         # no question at the end
+./run_on_deploy.sh --keep-attackers   # keep the attacker containers afterwards
 ```
 
-What to open:
+| Variable | Default | Effect |
+| :--- | :--- | :--- |
+| `DEMO_PAUSE_SECS` | `2` | Pause after each scene's explanation. |
+| `MTD_STATE_DIR` | `./.mtd_state` | The controller state of `deploy.sh` (URL, token, event log). |
+| `ATTACKER_IMAGE` | `images:ubuntu/22.04` | Image of the attacker containers. |
+| `DEPLOY_DEMO_DIR` | `/tmp/ssle_deploy_demo` | Command outputs (`outputs/NNN.txt`) and the logs collected for D.3. |
+
+The script changes no setting of the deployment, so it runs with the deployment's timings:
+- 10 s overlap and 5 s drain;
+- 15 s reactive cooldown;
+- 300 s decoys;
+- a checkpoint every 50 requests;
+- a reading from the sensor every 5 s.
+
+The only changes are the ones the scenarios need, and they are undone at the end:
+- Replicas are stopped and started with `systemctl`.
+- A replica is made Byzantine with `systemctl set-environment BFT_BYZANTINE_MODE=...` in its container, and restored with `unset-environment`.
+
+A run takes an estimated 15 minutes. Most of it is waiting for the deployment's own timers:
+- Prometheus `for:` windows;
+- the cooldown between reactive rotations;
+- the checkpoint that repairs the tampering replica;
+- the first decoy's expiry.
+
+**Attackers.** Every attack comes from a throw-away container, `ssle-atk-<role>`. These have
+no Wazuh agent; the script creates them at the start and deletes them at the end. Wazuh's
+firewall-drop blocks an attacker's address on every agent for 60 s, so each attack that ends
+in a block has its own container:
+
+| Container | Used in |
+| :--- | :--- |
+| `forger` | A.2 |
+| `scout` | 0.2, B.1, B.3, B.4, C.4, C.5 (attacks without an active response) |
+| `stale` | B.5 |
+| `flood` | B.6 |
+| `tamper`, `replay`, `unsigned` | C.2 |
+| `shellshock` | C.3 |
+
+The host only observes and sends legitimate, signed readings. A block of the host's address
+would also cut off the MTD controller, so scenes 0.1 and D.4 check that no deployment address
+is blocked.
+
+**What differs from `run.sh`:**
+
+| Scene | On the deployment |
+| :--- | :--- |
+| 0.1 | `incus list` of the containers, the controller's status (backend `incus`, pool images), the active Wazuh agents, and the firewall-drop rules present before the run. |
+| A.2 | The forger's alerts in Wazuh (rules 100210/100211, with its address). |
+| A.3 | The backup is stopped with `systemctl stop`, because systemd restarts a killed replica after 2 s. Prometheus fires `BFTReplicaDown` before the replica is started again. |
+| A.4, A.5 | The Byzantine mode is shown by the replica's own start-up line in its journal. A.5 shows Wazuh rule 100204 for the tamperer. The repair waits for the next checkpoint (50 requests), with one signed reading every 2 s. |
+| A.6 | Prometheus fires `BFTQuorumLost` while 2 replicas are down. |
+| B.1, B.3 | Wazuh rules 100109 (rogue write) and 100310/100311 (decoy hits), and the check that decoy hits do not block the scout. |
+| B.5 | Detection instead of a manual rotation: the attacker's unsigned flood raises rule 100104, firewall-drop blocks it on every agent, and mtd-rotate moves the gateway (`trigger=wazuh`). The attacker's own timeline shows the rejections turning into connection errors. |
+| B.6 | A real flood: Wazuh (100102/100106) blocks the source and rotates before Prometheus's `IngestionRequestFlood` (which needs 10 s of flooding) can fire. The script shows the 429s that Prometheus counted and the alert's state as it is. For the Prometheus path, an `IngestionRequestFlood` alert for the current gateway is given to the deployed Alertmanager with `amtool`. Alertmanager routes it to the controller's webhook (`trigger=prometheus`). The controller's filters (no token, stale alert, rule 100105, cooldown) are then called directly, as in `run.sh`. |
+| B.7 | Each member's `/etc/os-release` and the hash of its deployed binary, then the gadget analysis of the deployed variants. |
+| C.2, C.3 | The Wazuh alerts for each attacker. Afterwards the tamper attacker gets no answer from the gateway or the registry. For Shellshock: the agent's `active-responses.log` and the `iptables` DROP rule on the member, the registry and analytics. |
+| C.5 | Only the oversized body; the flood is B.6. |
+| D.1 | Prometheus itself: its targets (4 replicas, the controller, the moving gateway), `mtd_rotations_total` per trigger, and every alert that fired during the run (`ALERTS`). |
+| D.2 | The real alerts of this run from `alerts.json`, one row per rule. Then the manager's mtd-rotate calls, and the firewall-drop runs on each agent. |
+| D.3 | The containers' logs are collected into `DEPLOY_DEMO_DIR/collected`, then correlated. |
+| D.4 | The first decoy expires after 300 s. By then the run is usually past it, so there is little or no waiting. Last check: the `iptables` DROP rules left are the attackers' only. |
+
+**Quirks of the deployment that the run makes visible:**
+- **Wazuh outruns Prometheus on floods.** Rules 100102 and 100106 react within seconds, while `IngestionRequestFlood` needs 10 s of sustained flooding plus Alertmanager's 5 s `group_wait`. In a real flood Wazuh rotates the gateway and blocks the source first. B.6 therefore drives the Alertmanager path with `amtool`.
+- **Rule 100102 counts every access-log line from one address,** including the replicas' consensus and sync requests to each other (about 15 sync requests per 5 s per replica, plus consensus traffic). At high write rates a replica's address could cross the 20-in-5-s threshold, and firewall-drop would then block it. Scenes 0.1 and D.4 check for this.
+
+Dashboards to open next to the terminal:
 
 | What | Where |
 | :--- | :--- |
@@ -207,27 +280,8 @@ What to open:
 | Prometheus targets (replicas, controller, the current gateway through `/sd`) | `http://<prometheus-container IP>:9090/classic/targets` |
 | Wazuh alerts | `incus exec wazuh-container -- tail -f /var/ossec/logs/alerts/alerts.log` |
 | Active responses on a pool member | `incus exec ssle-ingestion-p1 -- tail -f /var/ossec/logs/active-responses.log` |
-| MTD controller | `curl -H "Authorization: Bearer $(cat .mtd_state/trigger_token)" http://<host bridge IP>:7070/status` |
-| Rotation events | `tail -f .mtd_state/mtd_events.log` (path printed by `deploy.sh`) |
-
-Scenarios that only the deployment shows:
-
-1. **Shellshock leading to firewall-drop and a rotation.** Find the gateway with a signed
-   lookup, then send the probe from another container:
-   `python3 scripts/demo_client.py --key ssle-demo-shared-secret-key-32b ingest --url <gateway URL> --user-agent '() { :; }; /bin/cat /etc/passwd'`.
-   Wazuh rule 100100 fires, firewall-drop blocks the source on every pool member
-   (`location all`), and the mtd-rotate active response moves the gateway (`trigger=wazuh` in
-   the event log).
-2. **A Prometheus alert leading to a rotation.** A flood on the gateway (`./bin/attacker -mode
-   flood -target <gateway URL> -duration 60`) raises the ingestion flood alert. Alertmanager
-   calls the controller (`trigger=prometheus`).
-3. **A Byzantine replica on the dashboards.** Restart one replica container with
-   `BFT_BYZANTINE_MODE=tamper` and watch rules 100204/100205 and the `bft_*` graphs.
-4. **Decoys.** After a rotation, `curl` the old endpoint: rule 100310, then 100311 after 10 hits
-   from one address within 60 s. Neither fires an active response.
-
-A script that runs the `run.sh` scenarios against the deployment itself (`run_on_deploy.sh`) is
-still to do (see `TODO.md`).
+| MTD controller | `curl -H "Authorization: Bearer $(cat .mtd_state/trigger_token)" $(cat .mtd_state/controller_url)/status` |
+| Rotation events | `tail -f .mtd_state/events/mtd_events.log` |
 
 Teardown:
 
@@ -244,6 +298,9 @@ Teardown:
 | `The system did not start` | A port is held by a process `fuser` could not kill, or a binary failed. See the service logs in `/tmp/ssle_live_demo/*.log`. |
 | A `CHECK FAIL` | The output above it is the evidence. The full output is in `/tmp/ssle_live_demo/outputs/NNN.txt`, and the summary lists every failed check. Re-run: the scenes do not depend on a previous run. |
 | B.7 skipped | The variants could not be built (`/tmp/ssle_live_demo/variants_build.log`). Run `scripts/build_ingestion_variants.sh -o ./bin/ingestion_variants -m p1,p2,p3`. |
+| `run_on_deploy.sh`: `[ERROR]` before Part 0 | Run it on the Incus host, from the repository where `deploy.sh` ran (it reads `.mtd_state/`), with monitoring and Wazuh deployed and the default 4 replicas. |
+| `run_on_deploy.sh`: a Wazuh check fails | Wazuh may be slower than the script's 30 to 45 s wait. Check `incus exec wazuh-container -- tail /var/ossec/logs/alerts/alerts.log`, and check that the agents are active (scene 0.1). |
+| `run_on_deploy.sh`: attacker containers left over | A run that was killed with `kill -9` cannot clean up. Delete them with `incus delete -f ssle-atk-<role>`; the next run also deletes them before it starts. |
 | The run is too long for the video | `DEMO_PAUSE_SECS=0` and `MTD_DECOY_SECS=60`. D.4 waits until the first decoy expires, so the decoy lifetime sets most of the waiting at the end. |
 
 Measured on the development machine with `./run.sh --auto`: 177 s with the default settings,
