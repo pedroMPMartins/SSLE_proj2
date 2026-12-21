@@ -118,6 +118,9 @@ type IngestReading struct {
 }
 
 func main() {
+	// The codes the alerts and the dashboards read exist from the start (see Preset)
+	requestCounter.Preset("/ingest", 200, 400, 401, 403, 413, 422, 429, 504)
+
 	if port == "" {
 		port = "5001"
 	}

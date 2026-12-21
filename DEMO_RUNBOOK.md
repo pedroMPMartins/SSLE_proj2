@@ -254,7 +254,7 @@ is blocked.
 | :--- | :--- |
 | 0.1 | `incus list` of the containers, the controller's status (backend `incus`, pool images), the active Wazuh agents, and the firewall-drop rules present before the run. |
 | A.2 | The forger's alerts in Wazuh (rules 100210/100211, with its address). |
-| A.3 | The backup is stopped with `systemctl stop`, because systemd restarts a killed replica after 2 s. Prometheus fires `BFTReplicaDown` before the replica is started again. |
+| A.3 | The backup is stopped with `systemctl stop`, because systemd restarts a killed replica after 2 s. Prometheus fires `BFTReplicaDown` before the replica is started again. A replica that missed requests catches up only at the next stable checkpoint (every 50 requests), so the script writes one signed reading every 2 s until it has caught up. A.4, A.5 and A.6 do the same before they go on. |
 | A.4, A.5 | The Byzantine mode is shown by the replica's own start-up line in its journal. A.5 shows Wazuh rule 100204 for the tamperer. The repair waits for the next checkpoint (50 requests), with one signed reading every 2 s. |
 | A.6 | Prometheus fires `BFTQuorumLost` while 2 replicas are down. |
 | B.1, B.3 | Wazuh rules 100109 (rogue write) and 100310/100311 (decoy hits), and the check that decoy hits do not block the scout. |
@@ -300,6 +300,8 @@ Teardown:
 | B.7 skipped | The variants could not be built (`/tmp/ssle_live_demo/variants_build.log`). Run `scripts/build_ingestion_variants.sh -o ./bin/ingestion_variants -m p1,p2,p3`. |
 | `run_on_deploy.sh`: `[ERROR]` before Part 0 | Run it on the Incus host, from the repository where `deploy.sh` ran (it reads `.mtd_state/`), with monitoring and Wazuh deployed and the default 4 replicas. |
 | `run_on_deploy.sh`: a Wazuh check fails | Wazuh may be slower than the script's 30 to 45 s wait. Check `incus exec wazuh-container -- tail /var/ossec/logs/alerts/alerts.log`, and check that the agents are active (scene 0.1). |
+| `run_on_deploy.sh`: B.6 (429s counted by Prometheus) or D.1 (`BFTForgedMessages`) fails | The deployed binaries predate the fix that exports every rejection reason and the gateway's main response codes at 0 from the start. Without it, Prometheus cannot see the first burst as an increase. Run `./build_binaries.sh` and `./deploy.sh` again. |
+| `run_on_deploy.sh` or `run.sh`: A.4 never reaches the equivocating primary (no `[BYZANTINE]` line) | The deployed replicas predate the fix for lagging replicas. A replica restarted in A.3 is behind until the next checkpoint; the old code let it suspect the healthy primary and change views alone, so the later view change skipped the equivocating replica. Run `./build_binaries.sh` and `./deploy.sh` again. |
 | `run_on_deploy.sh`: attacker containers left over | A run that was killed with `kill -9` cannot clean up. Delete them with `incus delete -f ssle-atk-<role>`; the next run also deletes them before it starts. |
 | The run is too long for the video | `DEMO_PAUSE_SECS=0` and `MTD_DECOY_SECS=60`. D.4 waits until the first decoy expires, so the decoy lifetime sets most of the waiting at the end. |
 

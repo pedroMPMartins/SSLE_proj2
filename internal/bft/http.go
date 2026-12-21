@@ -152,6 +152,15 @@ func boolMetric(b bool) int {
 	return 0
 }
 
+// RejectReasons lists the reasons a replica rejects a message or request for (rejectLocked).
+var RejectReasons = []string{
+	"bad_signature", "conflicting_commit", "conflicting_prepare", "conflicts_with_executed",
+	"digest_mismatch", "invalid_client_request", "invalid_forwarded_request", "invalid_new_view",
+	"invalid_primary_signature", "invalid_request", "invalid_state_transfer", "invalid_view_change",
+	"new_view_not_from_primary", "outside_watermarks", "pre_prepare_not_from_primary",
+	"prepare_from_primary", "unknown_sender",
+}
+
 // handleMetrics exposes consensus health in the Prometheus text format.
 func (r *Replica) handleMetrics(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
@@ -175,15 +184,22 @@ func (r *Replica) handleMetrics(w http.ResponseWriter, req *http.Request) {
 	counter("bft_state_transfers_total", "Successful state transfers.", r.stateTransfersTotal)
 	counter("bft_state_repairs_total", "Local states discarded after disagreeing with a stable checkpoint.", r.repairsTotal)
 
-	reasons := make([]string, 0, len(r.rejected))
-	for k := range r.rejected {
+	// Every known reason is exported from the start, at 0: a counter series that first appears
+	// already above zero has no increase in Prometheus, so the alerts on its increase (such as
+	// BFTForgedMessages) would miss the first burst of rejections.
+	seen := make(map[string]bool, len(RejectReasons)+len(r.rejected))
+	reasons := make([]string, 0, len(RejectReasons)+len(r.rejected))
+	for _, k := range RejectReasons {
+		seen[k] = true
 		reasons = append(reasons, k)
+	}
+	for k := range r.rejected {
+		if !seen[k] {
+			reasons = append(reasons, k)
+		}
 	}
 	sort.Strings(reasons)
 	fmt.Fprintf(&sb, "# HELP bft_rejected_messages_total Rejected messages and requests by reason.\n# TYPE bft_rejected_messages_total counter\n")
-	if len(reasons) == 0 {
-		fmt.Fprintf(&sb, "bft_rejected_messages_total{%s,reason=\"none\"} 0\n", lbl)
-	}
 	for _, k := range reasons {
 		fmt.Fprintf(&sb, "bft_rejected_messages_total{%s,reason=\"%s\"} %d\n", lbl, k, r.rejected[k])
 	}

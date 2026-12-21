@@ -131,6 +131,9 @@ type Replica struct {
 	newViewSent  map[uint64]bool
 	future       []*Message
 	transferring bool
+	// peersExecuted is the highest request that f + 1 peers report as executed (so at least
+	// one correct replica executed it): above lastExecuted, this replica is the one behind.
+	peersExecuted uint64
 
 	// metrics
 	executedTotal       uint64

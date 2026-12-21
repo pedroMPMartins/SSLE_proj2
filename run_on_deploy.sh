@@ -377,12 +377,12 @@ mtd_events_since() {
 # wazuh_has <jq condition>: an alert of this run matches the condition
 wazuh_has() {
     incus exec "$WAZUH_CT" -- tail -n "+$((WAZUH_MARK + 1))" "$WAZUH_ALERTS" 2>/dev/null | \
-        jq -e -s "map(select($1)) | length > 0" > /dev/null 2>&1
+        jq -R -n -e "[inputs | fromjson? | select($1)] | length > 0" > /dev/null 2>&1
 }
 
 # A shown command: the alerts of this run in one row each (rule, level, agent, source, text)
 wazuh_rows_cmd() {
-    echo "incus exec ${WAZUH_CT} -- tail -n +$((WAZUH_MARK + 1)) ${WAZUH_ALERTS} | jq -r 'select($1) | [.rule.id, .rule.level, .agent.name, (.data.srcip // \"-\"), .rule.description[0:100]] | @tsv' | tail -n ${2:-4}"
+    echo "incus exec ${WAZUH_CT} -- tail -n +$((WAZUH_MARK + 1)) ${WAZUH_ALERTS} | jq -R -r 'fromjson? | select($1) | [.rule.id, .rule.level, .agent.name, (.data.srcip // \"-\"), .rule.description[0:100]] | @tsv' | tail -n ${2:-4}"
 }
 
 # The shown commands for the replica set, the gateway and the sensor
@@ -402,6 +402,27 @@ atk() {
 }
 atk_ip() {
     ip_of "ssle-atk-$1"
+}
+
+# write_until <max readings> <condition...>: one signed reading every 2 s until the condition
+# holds. A replica that missed requests (stopped or restarting) catches up only at the next
+# stable checkpoint, every 50 executed requests on the deployment, so the scenes drive the
+# requests instead of waiting for the sensor's one reading every 5 s. The condition is tested
+# every third reading, to keep the host's request rate low. WRITES: readings written.
+WRITES=0
+write_until() {
+    local max="$1"
+    shift
+    WRITES=0
+    while [ "$WRITES" -lt "$max" ]; do
+        if [ $((WRITES % 3)) -eq 0 ] && "$@"; then
+            return 0
+        fi
+        python3 scripts/demo_client.py ingest --registry "$REGISTRY_URL" --device demo-sensor --temp 24.0 > /dev/null 2>&1
+        WRITES=$((WRITES + 1))
+        sleep 2
+    done
+    "$@"
 }
 
 # A shown command: the firewall-drop rules for an address on a few agents
@@ -622,7 +643,7 @@ check "Replica r1 counts the rejected messages" out_has 'bft_rejected_messages_t
 FORGER_IP=$(atk_ip forger)
 say "Waiting for Wazuh to raise the forged-message alerts (source ${FORGER_IP})..."
 wait_until 45 wazuh_has "(.rule.id == \"100210\" or .rule.id == \"100211\") and .data.srcip == \"${FORGER_IP}\"" || true
-run_cmd "$(wazuh_rows_cmd "(.rule.id | test(\"^1002(01|10|11|12)\$\")) and ((.data.srcip // \"\") == \"${FORGER_IP}\" or .rule.id == \"100201\")")"
+run_cmd "$(wazuh_rows_cmd "(.rule.id == \"100210\" or .rule.id == \"100211\") and .data.srcip == \"${FORGER_IP}\"" 2)"
 check "Wazuh alert: forged BFT messages from the attacker's address ${FORGER_IP}" out_has "^1002(10|11)	.*	${FORGER_IP//./\\.}	"
 
 scene "A.3" "A backup replica goes down"
@@ -648,14 +669,16 @@ say "Waiting for Prometheus to fire BFTReplicaDown (the replica must be down for
 wait_until 75 prom_alert_firing BFTReplicaDown "ssle-storage-${BACKUP}" || true
 run_cmd "curl -s ${PROM_URL}/api/v1/alerts | jq -c '.data.alerts[] | select(.labels.alertname == \"BFTReplicaDown\") | {alert: .labels.alertname, instance: .labels.instance, state, since: .activeAt}'"
 check "Prometheus fired BFTReplicaDown for ${BACKUP}" out_has "\"instance\":\"ssle-storage-${BACKUP}[.:].*\"state\":\"firing\""
-say "${BACKUP} restarts with its old database and catches up from the others."
+say "${BACKUP} restarts with its old database. It missed requests, so it catches up at the next"
+say "stable checkpoint (every 50 requests) by state transfer. One signed reading every 2 s until then:"
 start_replica_shown "$BACKUP_IDX"
-backup_caught_up() {
-    replica_up "$BACKUP_IDX" && replicas_consistent 0 1 2 3
-}
-wait_until 60 backup_caught_up || true
+wait_until 30 replica_up "$BACKUP_IDX" || true
+write_until 70 replicas_consistent 0 1 2 3 || true
+say "(${WRITES} readings were written)"
 run_cmd "$SHOW_REPLICAS"
 check "${BACKUP} caught up: all 4 replicas in the same state again" replicas_consistent 0 1 2 3
+run_cmd "curl -s ${REPLICA_URLS[$BACKUP_IDX]}/metrics | grep '^bft_state_transfers_total'"
+check "${BACKUP} used state transfer" out_has 'bft_state_transfers_total\{.*\} [1-9]'
 
 scene "A.4" "Primary goes down, then an equivocating primary"
 PRIMARY=$(current_primary)
@@ -674,8 +697,9 @@ start_replica_shown "$EQUIV_IDX" equivocate
 wait_until 30 replica_up "$EQUIV_IDX" || true
 show_listening "$EQUIV_IDX"
 check "${EQUIV} runs in Byzantine mode equivocate (its own start-up line)" out_has 'Byzantine mode: equivocate'
-say "Waiting until ${EQUIV} has caught up with the others (same view and state)..."
-wait_until 60 replicas_consistent 0 1 2 3 || true
+say "Writing until ${EQUIV} is in the same view and state as the others (it must be able to lead)..."
+write_until 70 replicas_consistent 0 1 2 3 || true
+check "All 4 replicas in the same state before ${PRIMARY} goes down" replicas_consistent 0 1 2 3
 stop_replica_shown "$PRIMARY_IDX"
 say "Writing until a write commits again (the first attempts wait for the view changes)..."
 write_succeeds() {
@@ -696,7 +720,8 @@ check "An honest replica leads now (${NEW_PRIMARY}; neither ${PRIMARY} nor ${EQU
 say "${PRIMARY} restarts and ${EQUIV} is restored to honest code; both rejoin in the new view."
 start_replica_shown "$PRIMARY_IDX"
 start_replica_shown "$EQUIV_IDX"
-wait_until 60 replicas_consistent 0 1 2 3 || true
+wait_until 30 replica_up "$EQUIV_IDX" || true
+write_until 70 replicas_consistent 0 1 2 3 || true
 run_cmd "$SHOW_REPLICAS"
 check "All 4 replicas in the same view and state" replicas_consistent 0 1 2 3
 
@@ -713,8 +738,8 @@ start_replica_shown "$TAMPER_IDX" tamper
 wait_until 30 replica_up "$TAMPER_IDX" || true
 show_listening "$TAMPER_IDX"
 check "${TAMPER} runs in Byzantine mode tamper (its own start-up line)" out_has 'Byzantine mode: tamper'
-say "Waiting until ${TAMPER} has caught up with the others..."
-wait_until 60 replicas_consistent 0 1 2 3 || true
+say "Writing until ${TAMPER} has caught up with the others..."
+write_until 70 replicas_consistent 0 1 2 3 || true
 say "Writing readings until a reply of ${TAMPER} has been caught disagreeing (at least 3, at most 6):"
 BFT_CLIENT_CTS="${POOL_CTS[*]} ssle-analytics"
 tamper_caught() {
@@ -758,17 +783,8 @@ tamper_repaired() {
     [ "$(replica_metric "$TAMPER_IDX" bft_state_repairs_total)" -ge 1 ] && replicas_consistent 0 1 2 3
 }
 say "Writing one signed reading every 2 s until the checkpoint (at most 70)..."
-extra=0
-for _ in $(seq 1 70); do
-    python3 scripts/demo_client.py ingest --registry "$REGISTRY_URL" --device demo-sensor --temp 24.0 > /dev/null 2>&1
-    extra=$((extra + 1))
-    if [ $((extra % 5)) -eq 0 ] && tamper_repaired; then
-        break
-    fi
-    sleep 2
-done
-say "(${extra} more readings were written)"
-wait_until 30 tamper_repaired || true
+write_until 70 tamper_repaired || true
+say "(${WRITES} readings were written)"
 run_cmd "incus exec ${REPLICA_CTS[$TAMPER_IDX]} -- awk '\$2 >= \"ts=${RUN_START}\"' /var/log/ssle/bft_events.log | grep 'type=state_repair' | tail -n 1"
 check "${TAMPER} detected its corrupted state at a checkpoint and repaired it" out_has "type=state_repair replica=${TAMPER}"
 run_cmd "$SHOW_REPLICAS"
@@ -801,7 +817,7 @@ write_succeeds() {
 wait_until 120 write_succeeds || true
 run_cmd "$(ingest_cmd --device demo-sensor --temp 25.8)"
 check "Writes commit again" out_has '^HTTP 200'
-wait_until 60 replicas_consistent 0 1 2 3 || true
+write_until 70 replicas_consistent 0 1 2 3 || true
 run_cmd "$SHOW_REPLICAS"
 check "All 4 replicas converge after every fault scenario" replicas_consistent 0 1 2 3
 run_cmd "python3 scripts/demo_client.py lookup ${REGISTRY_URL} /services/locate/${TAMPER} | cut -c1-220"
@@ -831,7 +847,7 @@ check "The registry still has one gateway entry: the controller's ${ACTIVE_URL}"
     out_json --arg u "$ACTIVE_URL" 'length == 1 and .[0].url == $u'
 SCOUT_IP=$(atk_ip scout)
 wait_until 45 wazuh_has ".rule.id == \"100109\" and .data.srcip == \"${SCOUT_IP}\"" || true
-run_cmd "$(wazuh_rows_cmd "(.rule.id == \"100109\" or .rule.id == \"100103\") and .data.srcip == \"${SCOUT_IP}\"" 2)"
+run_cmd "$(wazuh_rows_cmd ".rule.id == \"100109\" and .data.srcip == \"${SCOUT_IP}\"" 2)"
 check "Wazuh alert: rogue registry write from ${SCOUT_IP} (rule 100109, alert only)" out_has "^100109	"
 
 scene "B.2" "Rotation under live traffic"
@@ -1124,7 +1140,7 @@ say "Every alert the Wazuh manager raised since the demo started, one row per ru
 say "last description). Decoy hits (1003xx) and BFT alerts (1002xx) only report; firewall-drop"
 say "and mtd-rotate are bound to the Project 1 attack rules."
 pause
-run_cmd "incus exec ${WAZUH_CT} -- tail -n +$((WAZUH_MARK + 1)) ${WAZUH_ALERTS} | jq -s -r 'map(select(.rule.id | test(\"^100[1-3][0-9]{2}\$\"))) | group_by(.rule.id)[] | [.[0].rule.id, .[0].rule.level, length, .[-1].rule.description[0:90]] | @tsv'" 60
+run_cmd "incus exec ${WAZUH_CT} -- tail -n +$((WAZUH_MARK + 1)) ${WAZUH_ALERTS} | jq -R -n -r '[inputs | fromjson? | select(.rule.id | test(\"^100[1-3][0-9]{2}\$\"))] | group_by(.rule.id)[] | [.[0].rule.id, .[0].rule.level, length, .[-1].rule.description[0:90]] | @tsv'" 60
 rules_fired() {
     local spec alt ok
     for spec in "$@"; do

@@ -34,6 +34,20 @@ func (c *RequestCounter) pathLabel(p string) string {
 	return "other"
 }
 
+// Preset exports the given status codes of a known path from the start, at 0. A counter series
+// that first appears already above zero has no increase in Prometheus, so a short burst (a
+// flood blocked within one scrape interval) would be invisible to rate() and increase().
+func (c *RequestCounter) Preset(path string, codes ...int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, code := range codes {
+		key := [2]string{c.pathLabel(path), strconv.Itoa(code)}
+		if _, ok := c.counts[key]; !ok {
+			c.counts[key] = 0
+		}
+	}
+}
+
 // Add records one request.
 func (c *RequestCounter) Add(path string, code int) {
 	key := [2]string{c.pathLabel(path), strconv.Itoa(code)}

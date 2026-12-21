@@ -396,6 +396,20 @@ func TestForgedSignaturesRejected(t *testing.T) {
 	target := c.servers[1].URL
 	_, attackerKey, _ := ed25519.GenerateKey(rand.Reader)
 
+	// Before any rejection every known reason is already exported at 0, so Prometheus sees the
+	// first forged message as an increase (BFTForgedMessages)
+	resp, err := http.Get(target + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics failed: %v", err)
+	}
+	before, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for _, reason := range RejectReasons {
+		if !regexp.MustCompile(`bft_rejected_messages_total\{[^}]*reason="` + reason + `"\} 0\n`).Match(before) {
+			t.Errorf("Metrics before any rejection missing reason %q at 0", reason)
+		}
+	}
+
 	// 1. COMMIT impersonating r3, signed with an attacker key
 	forged := &Message{Type: MsgCommit, View: 0, Seq: 1, Digest: Digest([]byte("x")), ReplicaID: "r3"}
 	forged.Sign(attackerKey)
@@ -436,13 +450,18 @@ func TestForgedSignaturesRejected(t *testing.T) {
 		t.Errorf("Unknown message type returned HTTP %d, expected 400", code)
 	}
 
-	resp, err := http.Get(target + "/metrics")
+	resp, err = http.Get(target + "/metrics")
 	if err != nil {
 		t.Fatalf("GET /metrics failed: %v", err)
 	}
 	metrics, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	for _, want := range []string{`reason="bad_signature"`, `reason="unknown_sender"`, `reason="invalid_client_request"`, "bft_view{", "bft_last_executed_seq{"} {
+	for _, reason := range []string{"bad_signature", "unknown_sender", "invalid_client_request"} {
+		if !regexp.MustCompile(`reason="` + reason + `"\} [1-9]`).Match(metrics) {
+			t.Errorf("Metrics do not count the rejections for reason %s", reason)
+		}
+	}
+	for _, want := range []string{"bft_view{", "bft_last_executed_seq{"} {
 		if !strings.Contains(string(metrics), want) {
 			t.Errorf("Metrics missing %s", want)
 		}
@@ -545,6 +564,46 @@ func TestLaggingCorruptedReplicaRepairsItself(t *testing.T) {
 		own, err := c.replicas[2].store.StateAt(stable.Seq)
 		return err == nil && own == stable.StateDigest
 	})
+}
+
+// TestLaggingReplicaDoesNotSuspectPrimary verifies that a replica that restarts behind the
+// others does not suspect a healthy primary while it waits for the next stable checkpoint.
+// It cannot execute the requests that commit after its gap, so their timers would expire;
+// a view change started alone would leave it out of the protocol (the others stay in the
+// view), and the next real view change could skip a primary.
+func TestLaggingReplicaDoesNotSuspectPrimary(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+	c.crash(3)
+	for i := 0; i < 3; i++ {
+		c.mustStore(20.0 + float64(i))
+	}
+
+	c.start(3)
+	c.mustStore(23.0) // seq 4: committed by r1-r3, not executable on r4 (it misses 1-3)
+	waitFor(t, 3*time.Second, "r1-r3 to execute seq 4", func() bool {
+		return c.lastExecuted(0) >= 4 && c.lastExecuted(1) >= 4 && c.lastExecuted(2) >= 4
+	})
+	time.Sleep(1200 * time.Millisecond) // 3 request timeouts, no checkpoint before seq 5
+
+	r4 := c.replicas[3]
+	r4.mu.Lock()
+	viewChanges, inViewChange, lastExecuted := r4.viewChangesTotal, r4.inViewChange, r4.lastExecuted
+	r4.mu.Unlock()
+	if lastExecuted >= 4 {
+		t.Fatalf("Expected r4 to still miss seq 1-4 before the checkpoint, it executed up to %d", lastExecuted)
+	}
+	if viewChanges != 0 || inViewChange {
+		t.Errorf("Lagging r4 suspected the healthy primary: %d view changes, in view change %v", viewChanges, inViewChange)
+	}
+
+	c.mustStore(24.0) // seq 5: stable checkpoint, r4 catches up by state transfer
+	waitFor(t, 5*time.Second, "r4 to catch up at the checkpoint", func() bool { return c.lastExecuted(3) >= 5 })
+	for i := 0; i < 4; i++ {
+		if st := c.replicas[i].Status(""); st.View != 0 || st.InViewChange {
+			t.Errorf("r%d left view 0 (view %d, in view change %v)", i+1, st.View, st.InViewChange)
+		}
+	}
+	c.mustStore(25.0)
 }
 
 // TestNewViewLetsLaggingReplicasCatchUp covers a full watermark window with no stable

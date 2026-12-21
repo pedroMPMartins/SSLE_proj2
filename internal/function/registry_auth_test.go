@@ -224,6 +224,20 @@ func TestRequestCounterMiddleware(t *testing.T) {
 		t.Errorf("Expected unknown paths to be folded into 'other' (2), got %d", got)
 	}
 
+	// Preset codes are exported at 0 before they happen, and Preset keeps existing counts
+	counter.Preset("/ingest", 401, 429)
+	if got := counter.Count("/ingest", 429); got != 2 {
+		t.Errorf("Preset reset an existing count: %d throttled /ingest requests, expected 2", got)
+	}
+	var pre strings.Builder
+	counter.WritePrometheus(&pre, "")
+	if !strings.Contains(pre.String(), `ingestion_requests_total{code="401",path="/ingest"} 0`) {
+		t.Errorf("Preset code 401 not exported at 0:\n%s", pre.String())
+	}
+	if got := counter.Count("/whatever", 200); got != 2 {
+		t.Errorf("Expected unknown paths to be folded into 'other' (2), got %d", got)
+	}
+
 	var sb strings.Builder
 	counter.WritePrometheus(&sb, "")
 	out := sb.String()

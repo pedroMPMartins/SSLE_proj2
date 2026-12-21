@@ -54,6 +54,8 @@ func (r *Replica) getJSON(url string, out any) error {
 func (r *Replica) syncLoop() {
 	ticker := time.NewTicker(r.opts.SyncInterval)
 	defer ticker.Stop()
+	// A replica that restarts learns at once how far behind it is (see behindLocked)
+	r.syncOnce()
 	for {
 		select {
 		case <-r.stopCh:
@@ -65,7 +67,7 @@ func (r *Replica) syncLoop() {
 }
 
 func (r *Replica) syncOnce() {
-	var views []uint64
+	var views, executed []uint64
 	var best *CheckpointProof
 	for _, id := range r.peers() {
 		base := r.cfg.ReplicaURL(id)
@@ -73,8 +75,11 @@ func (r *Replica) syncOnce() {
 		var st StatusReply
 		if err := r.getJSON(base+"/bft/status?nonce="+nonce, &st); err == nil {
 			key, _ := r.cfg.ReplicaKey(id)
-			if st.ReplicaID == id && st.Nonce == nonce && st.VerifySig(key) && !st.InViewChange {
-				views = append(views, st.View)
+			if st.ReplicaID == id && st.Nonce == nonce && st.VerifySig(key) {
+				executed = append(executed, st.LastExecuted)
+				if !st.InViewChange {
+					views = append(views, st.View)
+				}
 			}
 		}
 		var cp CheckpointProof
@@ -90,6 +95,12 @@ func (r *Replica) syncOnce() {
 	defer r.mu.Unlock()
 	if best != nil && best.Seq > r.stableSeq {
 		r.setStableLocked(best.Seq, best.StateDigest, best.Proof)
+	}
+	if len(executed) >= r.cfg.F+1 {
+		sort.Slice(executed, func(i, j int) bool { return executed[i] > executed[j] })
+		if e := executed[r.cfg.F]; e > r.peersExecuted {
+			r.peersExecuted = e
+		}
 	}
 	if len(views) >= r.cfg.F+1 {
 		sort.Slice(views, func(i, j int) bool { return views[i] > views[j] })

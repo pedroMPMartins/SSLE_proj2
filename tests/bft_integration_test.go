@@ -288,8 +288,8 @@ func TestBFTStorageRejectsForgedSignatures(t *testing.T) {
 	}
 	metrics, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	for _, reason := range []string{`reason="bad_signature"`, `reason="unknown_sender"`} {
-		if !strings.Contains(string(metrics), reason) {
+	for _, reason := range []string{`reason="bad_signature"} `, `reason="unknown_sender"} `} {
+		if !strings.Contains(string(metrics), reason) || strings.Contains(string(metrics), reason+"0\n") {
 			t.Errorf("Expected bft_rejected_messages_total with %s in r1 metrics", reason)
 		}
 	}

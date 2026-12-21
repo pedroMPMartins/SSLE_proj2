@@ -35,6 +35,12 @@ func (r *Replica) timerLoop() {
 				r.event("view_change_timeout", "target_view=%d", r.targetView)
 				r.startViewChangeLocked(r.targetView + 1)
 			}
+		} else if r.behindLocked() {
+			// The primary is ordering requests: they wait for this replica's own catch-up
+			// (next stable checkpoint). Their timers start again once it has caught up.
+			for _, p := range r.pending {
+				p.since = now
+			}
 		} else {
 			for d, p := range r.pending {
 				if now.Sub(p.since) > r.vcTimeout {
@@ -46,6 +52,15 @@ func (r *Replica) timerLoop() {
 		}
 		r.mu.Unlock()
 	}
+}
+
+// behindLocked reports whether this replica's execution is behind the others: it is
+// transferring state, a stable checkpoint is above its last executed request, or f + 1 peers
+// (at least one of them correct) executed more than it did. A request that is not executed
+// then waits for the replica itself, not for the primary. A primary that withholds requests
+// cannot use this: no correct replica gets ahead, so the timers of all of them run.
+func (r *Replica) behindLocked() bool {
+	return r.transferring || r.lastExecuted < r.stableSeq || r.lastExecuted < r.peersExecuted
 }
 
 // preparedCertsLocked collects prepared certificates above the stable checkpoint.
