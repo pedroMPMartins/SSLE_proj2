@@ -9,6 +9,32 @@
  [INFO] Performing pre-flight tooling verification...
  [SUCCESS] Incus daemon is healthy and accessible.
  [INFO] Ensuring all static Go binaries are compiled in ./bin/...
+ [INFO] Rebuilding the binaries (cmd/ingestion/main.go is newer than bin/registry)...
+==> Compiling static Go binaries into ./bin/...
+==> Building the diversified ingestion variants (local pool p1, p2, p3)...
+[WARNING] garble not used: garble is not on PATH (install it with: go install mvdan.cc/garble@<version matching your Go>). Building Go-native variants.
+[INFO] Variant v60e1b862 for p1: native, layout seed 95870342, strip true, noinline false, 4255 padding bytes (0.95 s)
+[INFO] Variant vde0a631c for p2: native, layout seed 98055895, strip false, noinline true, 7529 padding bytes (1.00 s)
+[INFO] Variant v53deb2f7 for p3: native, layout seed 145839827, strip true, noinline false, 14345 padding bytes (0.47 s)
+[INFO] Built 3 ingestion variants in /home/kali/Desktop/ssle/bin/ingestion_variants (manifest: /home/kali/Desktop/ssle/bin/ingestion_variants/manifest.csv)
+==> Build complete:
+total 182M
+-rwxrwxr-x 1 kali kali  16M Dec 22 12:14 analytics
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:14 attacker
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:14 bft_bench
+-rwxrwxr-x 1 kali kali  11M Dec 22 12:14 bft_keygen
+-rwxrwxr-x 1 kali kali 9.3M Dec 22 12:14 diagnostics_exporter
+-rwxrwxr-x 1 kali kali 8.9M Dec 22 12:14 diversity_bench
+-rwxrwxr-x 1 kali kali 9.2M Dec 22 12:14 health_exporter
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:14 ingestion
+drwxrwxr-x 2 kali kali 4.0K Dec 22 12:14 ingestion_variants
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:14 mtd_bench
+-rwxrwxr-x 1 kali kali  16M Dec 22 12:14 mtd_controller
+-rwxrwxr-x 1 kali kali 8.4M Dec 22 12:14 mtd_decoy
+-rwxrwxr-x 1 kali kali 8.1M Dec 22 12:14 pushgateway_publisher
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:14 registry
+-rwxrwxr-x 1 kali kali  16M Dec 22 12:14 storage
+-rwxrwxr-x 1 kali kali 9.2M Dec 22 12:14 temperature
  [SUCCESS] All static Go binaries compiled successfully.
 
 ================================================================================
@@ -21,8 +47,8 @@ Generated BFT membership: n=4, f=1 (quorum 3, reply quorum 2)
   replica r3   http://ssle-storage-r3.incus:5002
   replica r4   http://ssle-storage-r4.incus:5002
   client  ingestion
-Config: /tmp/ssle_bft_keys_RGJb19/bft_config.json
-Keys:   /tmp/ssle_bft_keys_RGJb19/<id>.key
+Config: /tmp/ssle_bft_keys_5YZ0Yh/bft_config.json
+Keys:   /tmp/ssle_bft_keys_5YZ0Yh/<id>.key
  [SUCCESS] Generated static BFT membership and per-member Ed25519 keys.
 
 ================================================================================
@@ -37,13 +63,13 @@ Keys:   /tmp/ssle_bft_keys_RGJb19/<id>.key
 
  [INFO] Diversified builds (random function layout, padding and flags; garble: auto) for ssle-ingestion-p1,ssle-ingestion-p2,ssle-ingestion-p3...
 [WARNING] garble not used: garble is not on PATH (install it with: go install mvdan.cc/garble@<version matching your Go>). Building Go-native variants.
-[INFO] Variant v35a86dd3 for ssle-ingestion-p1: native, layout seed 231420789, strip false, noinline false, 10545 padding bytes (1.84 s)
-[INFO] Variant v14c3332f for ssle-ingestion-p2: native, layout seed 232269019, strip true, noinline true, 12879 padding bytes (0.87 s)
-[INFO] Variant vc4520a91 for ssle-ingestion-p3: native, layout seed 229143299, strip false, noinline false, 5178 padding bytes (0.68 s)
+[INFO] Variant v50bc3115 for ssle-ingestion-p1: native, layout seed 238072242, strip false, noinline true, 16343 padding bytes (0.66 s)
+[INFO] Variant v4363d7fd for ssle-ingestion-p2: native, layout seed 145809797, strip true, noinline true, 12523 padding bytes (0.45 s)
+[INFO] Variant vdf8c4c03 for ssle-ingestion-p3: native, layout seed 31849089, strip true, noinline false, 5471 padding bytes (0.46 s)
 [INFO] Built 3 ingestion variants in /home/kali/Desktop/ssle/bin/ingestion_variants (manifest: /home/kali/Desktop/ssle/bin/ingestion_variants/manifest.csv)
-   ssle-ingestion-p1    variant v35a86dd3  native         15.0 MiB  built in   1.84 s
-   ssle-ingestion-p2    variant v14c3332f  native          9.9 MiB  built in   0.87 s
-   ssle-ingestion-p3    variant vc4520a91  native         15.0 MiB  built in   0.68 s
+   ssle-ingestion-p1    variant v50bc3115  native         14.1 MiB  built in   0.66 s
+   ssle-ingestion-p2    variant v4363d7fd  native          9.9 MiB  built in   0.45 s
+   ssle-ingestion-p3    variant vdf8c4c03  native         10.1 MiB  built in   0.46 s
  [SUCCESS] Ingestion variants ready in bin/ingestion_variants (manifest: bin/ingestion_variants/manifest.csv).
 
 ================================================================================
@@ -99,11 +125,11 @@ Launching ssle-exporter
  [INFO] Pushing binary 'storage' -> ssle-storage-r2...
  [INFO] Pushing binary 'storage' -> ssle-storage-r3...
  [INFO] Pushing binary 'storage' -> ssle-storage-r4...
- [INFO] Pushing ingestion variant v35a86dd3 -> ssle-ingestion-p1...
+ [INFO] Pushing ingestion variant v50bc3115 -> ssle-ingestion-p1...
  [INFO] Pushing binary 'mtd_decoy' -> ssle-ingestion-p1 (decoys on retired endpoints)...
- [INFO] Pushing ingestion variant v14c3332f -> ssle-ingestion-p2...
+ [INFO] Pushing ingestion variant v4363d7fd -> ssle-ingestion-p2...
  [INFO] Pushing binary 'mtd_decoy' -> ssle-ingestion-p2 (decoys on retired endpoints)...
- [INFO] Pushing ingestion variant vc4520a91 -> ssle-ingestion-p3...
+ [INFO] Pushing ingestion variant vdf8c4c03 -> ssle-ingestion-p3...
  [INFO] Pushing binary 'mtd_decoy' -> ssle-ingestion-p3 (decoys on retired endpoints)...
  [INFO] Pushing binary 'analytics' -> ssle-analytics...
  [INFO] Pushing binary 'temperature' -> ssle-temperature...
@@ -140,8 +166,8 @@ Created symlink /etc/systemd/system/multi-user.target.wants/ssle-diagnostics-exp
   Step 5b: Starting the MTD Controller (pool: ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3)
 ================================================================================
 
- [INFO] Registry at 10.255.255.249:5050, controller API at http://10.255.255.1:7070
- [SUCCESS] MTD controller running (PID 9597); active ingestion endpoint: http://10.255.255.93:40884
+ [INFO] Registry at 10.255.255.75:5050, controller API at http://10.255.255.1:7070
+ [SUCCESS] MTD controller running (PID 8580); active ingestion endpoint: http://10.255.255.86:28560
 
 ================================================================================
   Step 6: Deploying Prometheus Monitoring Server
@@ -154,11 +180,16 @@ Launching prometheus-container
 Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
 Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:6 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
-Fetched 10.6 MB in 4s (2923 kB/s)
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 4s (5189 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -208,7 +239,7 @@ Get:26 http://archive.ubuntu.com/ubuntu jammy/universe amd64 moreutils amd64 0.6
 Get:27 http://archive.ubuntu.com/ubuntu jammy/universe amd64 node-jquery all 3.6.0+dfsg+~3.5.13-1 [160 kB]
 Get:28 http://archive.ubuntu.com/ubuntu jammy/universe amd64 prometheus-node-exporter-collectors all 0+git20211024.8eeeffb-1 [27.1 kB]
 Get:29 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 smartmontools amd64 7.2-1ubuntu0.1 [583 kB]
-Fetched 34.2 MB in 3s (11.5 MB/s)
+Fetched 34.2 MB in 1s (40.8 MB/s)
 Selecting previously unselected package perl-modules-5.34.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-perl-modules-5.34_5.34.0-3ubuntu1.13_all.deb ...
@@ -346,7 +377,7 @@ The following NEW packages will be installed:
 Need to get 9689 kB of archives.
 After this operation, 34.1 MB of additional disk space will be used.
 Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 prometheus-alertmanager amd64 0.23.0-4ubuntu0.3 [9689 kB]
-Fetched 9689 kB in 1s (9013 kB/s)
+Fetched 9689 kB in 0s (20.1 MB/s)
 Selecting previously unselected package prometheus-alertmanager.
 (Reading database ... 19802 files and directories currently installed.)
 Preparing to unpack .../prometheus-alertmanager_0.23.0-4ubuntu0.3_amd64.deb ...
@@ -364,14 +395,19 @@ Created symlink /etc/systemd/system/multi-user.target.wants/prometheus-alertmana
 Launching wazuh-container
  [INFO] Checking Wazuh Manager installation inside wazuh-container...
  [INFO] Installing wazuh-manager from official repository...
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
 Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 3s (3536 kB/s)
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 4s (5216 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -405,7 +441,7 @@ Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:15 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 2479 kB in 2s (1282 kB/s)
+Fetched 2479 kB in 0s (5738 kB/s)
 Selecting previously unselected package apt-transport-https.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
@@ -483,12 +519,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:4 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (57.6 kB/s)
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
+Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Fetched 74.8 kB in 1s (130 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -502,7 +538,7 @@ The following NEW packages will be installed:
 Need to get 639 MB of archives.
 After this operation, 1242 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-manager amd64 4.14.12-1 [639 MB]
-Fetched 639 MB in 45s (14.3 MB/s)
+Fetched 639 MB in 8s (77.0 MB/s)
 Selecting previously unselected package wazuh-manager.
 (Reading database ... 16718 files and directories currently installed.)
 Preparing to unpack .../wazuh-manager_4.14.12-1_amd64.deb ...
@@ -516,7 +552,7 @@ Device mtd-events added to wazuh-container
  [INFO] Compiling CDB reputation list with wazuh-makelists...
  [INFO] Setting Wazuh ownership and file permissions...
  [INFO] Testing Wazuh Manager configuration (/var/ossec/bin/wazuh-analysisd -t)...
-2026/12/21 20:51:56 wazuh-analysisd: INFO: Rule tree threshold 'analysisd.rule_tree_memory_warning' set to 16777216 nodes: 25% of 2048 MiB of cgroup memory, 32 bytes per node.
+2026/12/22 17:18:07 wazuh-analysisd: INFO: Rule tree threshold 'analysisd.rule_tree_memory_warning' set to 16777216 nodes: 25% of 2048 MiB of cgroup memory, 32 bytes per node.
  [INFO] Restarting wazuh-manager...
  [SUCCESS] Wazuh SIEM Manager deployed and active.
  [INFO] Verifying the custom decoders and rules with wazuh-logtest (monitoring/wazuh/rule_samples.txt)...
@@ -527,16 +563,21 @@ Device mtd-events added to wazuh-container
   Step 8: Deploying Wazuh Agents & Kernel Firewalls (iptables) across All Core Microservices
 ================================================================================
 
- [INFO] Detected Wazuh Manager address: 10.255.255.84
+ [INFO] Detected Wazuh Manager address: 10.255.255.2
  [INFO] Hardening container 'ssle-ingestion-p1' (iptables firewall + wazuh-agent + ingestion_access.log)...
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
-Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 4s (3030 kB/s)
+Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Fetched 20.6 MB in 6s (3552 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -576,7 +617,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (2127 kB/s)
+Fetched 3080 kB in 1s (3913 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -685,7 +726,7 @@ Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
 Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Fetched 74.8 kB in 1s (117 kB/s)
+Fetched 74.8 kB in 1s (101 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -696,7 +737,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (11.8 MB/s)
+Fetched 13.7 MB in 1s (15.1 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -710,9 +751,9 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 Hit:1 http://deb.debian.org/debian bookworm InRelease
 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
-Get:4 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [397 kB]
-Get:5 http://deb.debian.org/debian-security bookworm-security/main Translation-en [250 kB]
-Fetched 738 kB in 1s (903 kB/s)
+Get:4 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [385 kB]
+Get:5 http://deb.debian.org/debian-security bookworm-security/main Translation-en [241 kB]
+Fetched 717 kB in 1s (1058 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -771,7 +812,7 @@ Get:34 http://deb.debian.org/debian bookworm/main amd64 libnfnetlink0 amd64 1.0.
 Get:35 http://deb.debian.org/debian bookworm/main amd64 libnetfilter-conntrack3 amd64 1.0.9-3 [40.7 kB]
 Get:36 http://deb.debian.org/debian bookworm/main amd64 iptables amd64 1.8.9-2 [360 kB]
 Get:37 http://deb.debian.org/debian bookworm/main amd64 lsb-release all 12.0-1 [6416 B]
-Fetched 15.7 MB in 4s (4369 kB/s)
+Fetched 15.7 MB in 0s (37.4 MB/s)
 debconf: delaying package configuration, since apt-utils is not installed
 Selecting previously unselected package libpython3.11-minimal:amd64.
 (Reading database ... 12671 files and directories currently installed.)
@@ -947,10 +988,10 @@ gpg: Total number processed: 1
 gpg:               imported: 1
 Hit:1 http://deb.debian.org/debian bookworm InRelease
 Hit:2 http://deb.debian.org/debian bookworm-updates InRelease
-Hit:3 http://deb.debian.org/debian-security bookworm-security InRelease
-Get:4 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Get:3 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:4 http://deb.debian.org/debian-security bookworm-security InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (113 kB/s)
+Fetched 74.8 kB in 0s (156 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -961,7 +1002,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (11.4 MB/s)
+Fetched 13.7 MB in 0s (49.1 MB/s)
 debconf: delaying package configuration, since apt-utils is not installed
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 13988 files and directories currently installed.)
@@ -975,11 +1016,16 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
-Get:6 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 3s (3810 kB/s)
+Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Get:10 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Fetched 20.6 MB in 4s (4614 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1019,7 +1065,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (3401 kB/s)
+Fetched 3080 kB in 1s (4031 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1123,12 +1169,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Hit:4 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:3 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (82.4 kB/s)
+Fetched 74.8 kB in 1s (95.3 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1139,7 +1185,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (12.3 MB/s)
+Fetched 13.7 MB in 0s (29.7 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1153,11 +1199,16 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
-Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 3s (3554 kB/s)
+Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:8 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:9 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 8s (2662 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1197,7 +1248,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (3870 kB/s)
+Fetched 3080 kB in 2s (1936 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1301,12 +1352,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Hit:4 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:1 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:3 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (108 kB/s)
+Fetched 74.8 kB in 1s (71.1 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1317,7 +1368,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (12.2 MB/s)
+Fetched 13.7 MB in 2s (7723 kB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1329,13 +1380,18 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
  [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-registry' forwarding /var/log/ssle/registry_access.log.
  [INFO] Hardening container 'ssle-storage-r1' (iptables firewall + wazuh-agent + storage_access.log)...
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
+Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
 Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 3s (3037 kB/s)
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 7s (2915 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1375,7 +1431,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 2s (1253 kB/s)
+Fetched 3080 kB in 0s (6668 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1484,7 +1540,7 @@ Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
 Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (64.9 kB/s)
+Fetched 74.8 kB in 1s (109 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1495,7 +1551,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 3s (4103 kB/s)
+Fetched 13.7 MB in 0s (41.3 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1506,14 +1562,19 @@ Setting up wazuh-agent (4.14.12-1) ...
 Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
  [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r1' forwarding /var/log/ssle/storage_access.log and bft_events.log.
  [INFO] Hardening container 'ssle-storage-r2' (iptables firewall + wazuh-agent + storage_access.log)...
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:6 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
-Fetched 10.6 MB in 4s (2465 kB/s)
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 5s (3925 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1553,7 +1614,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 8s (387 kB/s)
+Fetched 3080 kB in 1s (2634 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1657,12 +1718,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
 Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:4 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (81.3 kB/s)
+Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
+Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Fetched 74.8 kB in 1s (102 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1673,7 +1734,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 4s (3603 kB/s)
+Fetched 13.7 MB in 0s (45.8 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1687,11 +1748,16 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
 Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
-Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 5s (2021 kB/s)
+Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Fetched 20.6 MB in 5s (4183 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1731,7 +1797,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 2s (1968 kB/s)
+Fetched 3080 kB in 1s (2297 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1835,12 +1901,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Get:2 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
 Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (73.0 kB/s)
+Fetched 74.8 kB in 1s (75.9 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1851,7 +1917,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 5s (2624 kB/s)
+Fetched 13.7 MB in 0s (45.4 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1862,14 +1928,19 @@ Setting up wazuh-agent (4.14.12-1) ...
 Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
  [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r3' forwarding /var/log/ssle/storage_access.log and bft_events.log.
  [INFO] Hardening container 'ssle-storage-r4' (iptables firewall + wazuh-agent + storage_access.log)...
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
 Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 5s (2037 kB/s)
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 5s (4259 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1909,7 +1980,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 2s (1734 kB/s)
+Fetched 3080 kB in 1s (2500 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -2013,12 +2084,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Hit:4 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (102 kB/s)
+Fetched 74.8 kB in 1s (93.2 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -2029,7 +2100,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 4s (3703 kB/s)
+Fetched 13.7 MB in 1s (12.0 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -2040,14 +2111,19 @@ Setting up wazuh-agent (4.14.12-1) ...
 Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
  [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r4' forwarding /var/log/ssle/storage_access.log and bft_events.log.
  [INFO] Hardening container 'ssle-analytics' (iptables firewall + wazuh-agent + analytics_access.log)...
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4089 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3835 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1329 kB]
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
 Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 10.6 MB in 4s (2365 kB/s)
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 7s (3030 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -2087,7 +2163,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 2s (1601 kB/s)
+Fetched 3080 kB in 1s (2576 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -2191,12 +2267,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Get:3 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Hit:4 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (83.2 kB/s)
+Fetched 74.8 kB in 1s (97.7 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -2207,7 +2283,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 5s (2725 kB/s)
+Fetched 13.7 MB in 1s (19.1 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -2228,39 +2304,39 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 +----------------------+---------+-----------------------+------+-----------+-----------+
 |         NAME         |  STATE  |         IPV4          | IPV6 |   TYPE    | SNAPSHOTS |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| prometheus-container | RUNNING | 10.255.255.13 (eth0)  |      | CONTAINER | 0         |
+| prometheus-container | RUNNING | 10.255.255.157 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-analytics       | RUNNING | 10.255.255.9 (eth0)   |      | CONTAINER | 0         |
+| ssle-analytics       | RUNNING | 10.255.255.122 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-exporter        | RUNNING | 10.255.255.202 (eth0) |      | CONTAINER | 0         |
+| ssle-exporter        | RUNNING | 10.255.255.93 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-ingestion-p1    | RUNNING | 10.255.255.93 (eth0)  |      | CONTAINER | 0         |
+| ssle-ingestion-p1    | RUNNING | 10.255.255.60 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-ingestion-p2    | RUNNING | 10.255.255.145 (eth0) |      | CONTAINER | 0         |
+| ssle-ingestion-p2    | RUNNING | 10.255.255.95 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-ingestion-p3    | RUNNING | 10.255.255.45 (eth0)  |      | CONTAINER | 0         |
+| ssle-ingestion-p3    | RUNNING | 10.255.255.86 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-registry        | RUNNING | 10.255.255.249 (eth0) |      | CONTAINER | 0         |
+| ssle-registry        | RUNNING | 10.255.255.75 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r1      | RUNNING | 10.255.255.79 (eth0)  |      | CONTAINER | 0         |
+| ssle-storage-r1      | RUNNING | 10.255.255.59 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r2      | RUNNING | 10.255.255.252 (eth0) |      | CONTAINER | 0         |
+| ssle-storage-r2      | RUNNING | 10.255.255.47 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r3      | RUNNING | 10.255.255.35 (eth0)  |      | CONTAINER | 0         |
+| ssle-storage-r3      | RUNNING | 10.255.255.212 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r4      | RUNNING | 10.255.255.109 (eth0) |      | CONTAINER | 0         |
+| ssle-storage-r4      | RUNNING | 10.255.255.48 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-temperature     | RUNNING | 10.255.255.90 (eth0)  |      | CONTAINER | 0         |
+| ssle-temperature     | RUNNING | 10.255.255.204 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| wazuh-container      | RUNNING | 10.255.255.84 (eth0)  |      | CONTAINER | 0         |
+| wazuh-container      | RUNNING | 10.255.255.2 (eth0)   |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
 
 === Service Registry Catalog, unsigned view (GET http://ssle-registry.incus:5050/services) ===
 {
-  "5f518fc1929c00ea3422f609eff4b70f": {
-    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-temperature.5f518fc1929c00ea3422f609eff4b70f.temperature",
+  "94166ae33183ae7ce3679ca86d0b40d7": {
+    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-temperature.94166ae33183ae7ce3679ca86d0b40d7.temperature",
     "kind": "temperature",
-    "id": "5f518fc1929c00ea3422f609eff4b70f",
+    "id": "94166ae33183ae7ce3679ca86d0b40d7",
     "url": "http://ssle-temperature.incus:5000",
     "location": {
       "region": "pt-aveiro",
@@ -2268,12 +2344,12 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-temperature"
     },
-    "timestamp": "2026-12-21T20:48:48.403648432Z"
+    "timestamp": "2026-12-22T17:15:48.21791466Z"
   },
-  "b306567b8986d4bc89a35aedb487e9c6": {
-    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-analytics.b306567b8986d4bc89a35aedb487e9c6.analytics",
+  "c585c38c3f4e2c4c3ee282f60832f066": {
+    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-analytics.c585c38c3f4e2c4c3ee282f60832f066.analytics",
     "kind": "analytics",
-    "id": "b306567b8986d4bc89a35aedb487e9c6",
+    "id": "c585c38c3f4e2c4c3ee282f60832f066",
     "url": "http://ssle-analytics.incus:5003",
     "location": {
       "region": "pt-aveiro",
@@ -2281,7 +2357,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-analytics"
     },
-    "timestamp": "2026-12-21T20:48:47.888560717Z"
+    "timestamp": "2026-12-22T17:15:47.730843891Z"
   },
   "r1": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica",
@@ -2294,7 +2370,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r1"
     },
-    "timestamp": "2026-12-21T20:48:43.464335664Z"
+    "timestamp": "2026-12-22T17:15:43.815134185Z"
   },
   "r2": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica",
@@ -2307,7 +2383,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r2"
     },
-    "timestamp": "2026-12-21T20:48:44.144626364Z"
+    "timestamp": "2026-12-22T17:15:44.527178129Z"
   },
   "r3": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica",
@@ -2320,7 +2396,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r3"
     },
-    "timestamp": "2026-12-21T20:48:44.9353402Z"
+    "timestamp": "2026-12-22T17:15:45.158747503Z"
   },
   "r4": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r4.r4.storage-replica",
@@ -2333,7 +2409,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r4"
     },
-    "timestamp": "2026-12-21T20:48:45.735666789Z"
+    "timestamp": "2026-12-22T17:15:45.786681328Z"
   }
 }
 
@@ -2351,33 +2427,33 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
     "ssle-ingestion-p3": "ubuntu-22.04"
   },
   "active": {
-    "service_id": "ingestion-8491d9b7",
-    "url": "http://10.255.255.145:28499",
+    "service_id": "ingestion-a5ccf851",
+    "url": "http://10.255.255.95:58477",
     "member": "ssle-ingestion-p2",
-    "fqsn": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-8491d9b7.ingestion",
+    "fqsn": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-a5ccf851.ingestion",
     "image": "debian-12",
-    "variant": "v14c3332f",
-    "started_at": "2026-12-21T16:00:17.884743555-05:00"
+    "variant": "v4363d7fd",
+    "started_at": "2026-12-22T12:25:08.66763539-05:00"
   },
   "interval_secs": 60,
   "overlap_secs": 10,
-  "next_proactive_rotation": "2026-12-21T21:01:29Z"
+  "next_proactive_rotation": "2026-12-22T17:26:04Z"
 }
 
 === BFT Storage Replicas (GET http://ssle-storage-rN.incus:5002/health) ===
-{"replica_id":"r1","view":0,"primary":"r1","last_executed":136,"stable_seq":100}
-{"replica_id":"r2","view":0,"primary":"r1","last_executed":136,"stable_seq":100}
-{"replica_id":"r3","view":0,"primary":"r1","last_executed":136,"stable_seq":100}
-{"replica_id":"r4","view":0,"primary":"r1","last_executed":136,"stable_seq":100}
+{"replica_id":"r1","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
+{"replica_id":"r2","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
+{"replica_id":"r3","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
+{"replica_id":"r4","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
 
 === Analytics Calculated Average (GET http://ssle-analytics.incus:5003/average) ===
 {
-  "average_temperature": 25.53,
-  "count": 136,
-  "snapshot_seq": 136,
-  "state_digest": "d5e6d03c77b801ca05471b4adbb0a9eadcec82548c0c7b62602ab8c8e51130ac",
+  "average_temperature": 24.83,
+  "count": 110,
+  "snapshot_seq": 110,
+  "state_digest": "b3cdc8ffb60a220016bcef0fee0d86a8839d7e5f5ac4d8c5e5a5b7ca376ec171",
   "agreeing_replicas": [
-    "r3",
+    "r1",
     "r4"
   ],
   "divergent_replicas": []
@@ -2385,15 +2461,15 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 
 === Health Exporter Scrape Sample (GET http://ssle-exporter.incus:8000/metrics) ===
 service_health{endpoint="http://ssle-analytics.incus:5003/health",logical_env="incus:ssle-analytics",physical_host="vm-node-1",region="pt-aveiro",service="analytics",zone="lab-ssle"} 1.0
-service_health{endpoint="http://10.255.255.145:28499/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 1.0
+service_health{endpoint="http://10.255.255.95:58477/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-registry.incus:5050/health",logical_env="incus:ssle-registry",physical_host="kali-vm",region="pt-aveiro",service="registry",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r1.incus:5002/health",logical_env="incus:ssle-storage-r1",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r2.incus:5002/health",logical_env="incus:ssle-storage-r2",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r3.incus:5002/health",logical_env="incus:ssle-storage-r3",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r4.incus:5002/health",logical_env="incus:ssle-storage-r4",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-temperature.incus:5000/health",logical_env="incus:ssle-temperature",physical_host="vm-node-1",region="pt-aveiro",service="temperature",zone="lab-ssle"} 1.0
-service_response_time_seconds{endpoint="http://ssle-analytics.incus:5003/health",logical_env="incus:ssle-analytics",physical_host="vm-node-1",region="pt-aveiro",service="analytics",zone="lab-ssle"} 0.001833
-service_response_time_seconds{endpoint="http://10.255.255.145:28499/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 0.001531
+service_response_time_seconds{endpoint="http://ssle-analytics.incus:5003/health",logical_env="incus:ssle-analytics",physical_host="vm-node-1",region="pt-aveiro",service="analytics",zone="lab-ssle"} 0.001070
+service_response_time_seconds{endpoint="http://10.255.255.95:58477/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 0.000470
 
 ================================================================================
   SSLE Infrastructure Successfully Deployed!
@@ -2401,27 +2477,27 @@ service_response_time_seconds{endpoint="http://10.255.255.145:28499/health",logi
 
 Container Name         | IPv4 Address       | Port(s)      | Role
 --------------------------------------------------------------------------------
-ssle-registry          | 10.255.255.249     | 5050         | FQSN Service Registry
-ssle-storage-r1        | 10.255.255.79      | 5002         | BFT Storage Replica r1
-ssle-storage-r2        | 10.255.255.252     | 5002         | BFT Storage Replica r2
-ssle-storage-r3        | 10.255.255.35      | 5002         | BFT Storage Replica r3
-ssle-storage-r4        | 10.255.255.109     | 5002         | BFT Storage Replica r4
-ssle-ingestion-p1      | 10.255.255.93      | moving       | MTD Pool ubuntu-22.04 v35a86dd3
-ssle-ingestion-p2      | 10.255.255.145     | moving       | MTD Pool debian-12 v14c3332f
-ssle-ingestion-p3      | 10.255.255.45      | moving       | MTD Pool ubuntu-22.04 vc4520a91
-mtd_controller (host)  | 10.255.255.1       | 7070         | MTD Controller (PID 9597)
-ssle-analytics         | 10.255.255.9       | 5003         | Math Average Worker
-ssle-temperature       | 10.255.255.90      | 5000         | Edge HMAC Telemetry Sensor
-ssle-exporter          | 10.255.255.202     | 8000, 8001   | Prometheus Exporters
-prometheus-container   | 10.255.255.13      | 9090         | Prometheus Server & Alerts
-wazuh-container        | 10.255.255.84      | 1514, 1515   | Wazuh SIEM Manager
+ssle-registry          | 10.255.255.75      | 5050         | FQSN Service Registry
+ssle-storage-r1        | 10.255.255.59      | 5002         | BFT Storage Replica r1
+ssle-storage-r2        | 10.255.255.47      | 5002         | BFT Storage Replica r2
+ssle-storage-r3        | 10.255.255.212     | 5002         | BFT Storage Replica r3
+ssle-storage-r4        | 10.255.255.48      | 5002         | BFT Storage Replica r4
+ssle-ingestion-p1      | 10.255.255.60      | moving       | MTD Pool ubuntu-22.04 v50bc3115
+ssle-ingestion-p2      | 10.255.255.95      | moving       | MTD Pool debian-12 v4363d7fd
+ssle-ingestion-p3      | 10.255.255.86      | moving       | MTD Pool ubuntu-22.04 vdf8c4c03
+mtd_controller (host)  | 10.255.255.1       | 7070         | MTD Controller (PID 8580)
+ssle-analytics         | 10.255.255.122     | 5003         | Math Average Worker
+ssle-temperature       | 10.255.255.204     | 5000         | Edge HMAC Telemetry Sensor
+ssle-exporter          | 10.255.255.93      | 8000, 8001   | Prometheus Exporters
+prometheus-container   | 10.255.255.157     | 9090         | Prometheus Server & Alerts
+wazuh-container        | 10.255.255.2       | 1514, 1515   | Wazuh SIEM Manager
 --------------------------------------------------------------------------------
 
 Useful Access Endpoints:
-  - Prometheus Dashboard:     http://10.255.255.13:9090
-  - Prometheus Targets:       http://10.255.255.13:9090/classic/targets (or API: /api/v1/targets)
-  - Service Registry:         http://10.255.255.249:5050/services
-  - Incident Localization:    http://10.255.255.249:5050/services/locate/ingestion
+  - Prometheus Dashboard:     http://10.255.255.157:9090
+  - Prometheus Targets:       http://10.255.255.157:9090/classic/targets (or API: /api/v1/targets)
+  - Service Registry:         http://10.255.255.75:5050/services
+  - Incident Localization:    http://10.255.255.75:5050/services/locate/ingestion
   - Active Ingestion Gateway: curl -H "Authorization: Bearer $(cat /home/kali/Desktop/ssle/.mtd_state/trigger_token)" http://10.255.255.1:7070/status
   - Manual MTD Rotation:      curl -X POST -H "Authorization: Bearer $(cat /home/kali/Desktop/ssle/.mtd_state/trigger_token)" http://10.255.255.1:7070/rotate
   - MTD Rotation Events:      tail -f /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log

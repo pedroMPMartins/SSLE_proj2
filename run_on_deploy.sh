@@ -332,7 +332,8 @@ current_primary() {
 replicas_consistent() {
     local first="" idx st
     for idx in "$@"; do
-        st=$(curl -s -m 3 "${REPLICA_URLS[$idx]}/bft/status" | jq -r '"\(.last_executed):\(.view):\(.state_digest)"' 2>/dev/null)
+        # A replica in a view change still reports its old view and state: not consistent
+        st=$(curl -s -m 3 "${REPLICA_URLS[$idx]}/bft/status" | jq -r 'select(.in_view_change != true) | "\(.last_executed):\(.view):\(.state_digest)"' 2>/dev/null)
         if [ -z "$st" ] || [ "${st%%:*}" = "0" ]; then
             return 1
         fi
@@ -896,7 +897,8 @@ run_cmd "incus exec ${RETIRED_MEMBER[0]} -- grep 'src=${SCOUT_IP} ' /var/log/ssl
 check "The decoy on ${RETIRED_MEMBER[0]} logged the hits with the attacker's address" out_has "^MTD_DECOY_HIT .*src=${SCOUT_IP//./\\.} endpoint=${RETIRED[0]} "
 say "Waiting for Wazuh to raise the decoy alerts (100310 per hit, 100311 for repeated hits)..."
 wait_until 45 wazuh_has ".rule.id == \"100311\" and .data.srcip == \"${SCOUT_IP}\"" || true
-run_cmd "$(wazuh_rows_cmd "(.rule.id == \"100310\" or .rule.id == \"100311\") and .data.srcip == \"${SCOUT_IP}\"" 2)"
+run_cmd "$(wazuh_rows_cmd ".rule.id == \"100310\" and .data.srcip == \"${SCOUT_IP}\"" 1)"
+run_cmd "$(wazuh_rows_cmd ".rule.id == \"100311\" and .data.srcip == \"${SCOUT_IP}\"" 1)"
 check "Wazuh alert: ${SCOUT_IP} keeps using a retired endpoint (rule 100311)" out_has "^100311	"
 run_cmd "$(show_blocks_cmd "$SCOUT_IP" "${RETIRED_MEMBER[0]}" ssle-registry)"
 check "Decoy hits are alert-only: the scout is not blocked" bash -c "! grep -q -- '-j DROP' '$OUT'"
@@ -944,13 +946,15 @@ scene "B.6" "Reactive rotation from a real flood, and from Alertmanager"
 FLOOD_IP=$(atk_ip flood)
 say "Prometheus (alert IngestionRequestFlood, through Alertmanager) and Wazuh (rules 100102 and"
 say "100106) both watch for floods. A real flood comes first; the cooldown of ${MTD_COOLDOWN} s is waited out."
+say "The flooder opens 60 connections at once: the gateway's token bucket (45 requests) is empty"
+say "within the first wave, before Wazuh can react to the first rejected request and block it."
 pause
 sleep $((MTD_COOLDOWN + 1))
 GW=$(mtd_status_field '.active.url')
 ATTACKED=$(active_hostport)
 ATTACKED_MEMBER=$(mtd_status_field '.active.member')
 B6_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-run_cmd "incus exec $(atk flood) -- attacker -mode flood -target ${GW} -concurrency 5 -delay 10 -duration 20 2>&1 | grep -E '^ +(Total Completed|Successful|Throttled|Forbidden|Failed)'"
+run_cmd "incus exec $(atk flood) -- attacker -mode flood -target ${GW} -concurrency 60 -delay 0 -duration 20 2>&1 | grep -E '^ +(Total Completed|Successful|Throttled|Forbidden|Failed)'"
 check "Flood throttled with HTTP 429" out_has 'Throttled.*: *[1-9]'
 wait_until 30 wazuh_has "(.rule.id == \"100106\" or .rule.id == \"100102\") and .data.srcip == \"${FLOOD_IP}\"" || true
 run_cmd "$(wazuh_rows_cmd "(.rule.id == \"100106\" or .rule.id == \"100102\") and .data.srcip == \"${FLOOD_IP}\"" 2)"

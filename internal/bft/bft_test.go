@@ -606,6 +606,45 @@ func TestLaggingReplicaDoesNotSuspectPrimary(t *testing.T) {
 	c.mustStore(25.0)
 }
 
+// TestRestartedReplicaWaitsForPeersBeforeSuspecting verifies that a replica that has just
+// started does not suspect the primary before f + 1 peers have told it how far they are:
+// until then it cannot tell whether a request waits for the primary or for its own catch-up.
+func TestRestartedReplicaWaitsForPeersBeforeSuspecting(t *testing.T) {
+	c := newTestCluster(t, 4, nil)
+	c.mustStore(20.0)
+	c.crash(3)
+
+	id := c.id(3)
+	r, err := NewReplica(Options{
+		ID:         id,
+		Config:     c.dep.Config,
+		PrivateKey: c.dep.ReplicaKeys[id],
+		DBPath:     filepath.Join(c.dir, id+".db"),
+		Logger:     log.New(c.logs, id+" ", log.Lmicroseconds),
+	})
+	if err != nil {
+		t.Fatalf("NewReplica failed: %v", err)
+	}
+	r.mu.Lock()
+	behind := r.behindLocked()
+	r.mu.Unlock()
+	if !behind {
+		t.Errorf("A replica that has not heard from its peers must not suspect the primary yet")
+	}
+
+	r.syncOnce() // r1-r3 answer
+	r.mu.Lock()
+	behind, synced := r.behindLocked(), r.peersSynced
+	r.mu.Unlock()
+	if !synced {
+		t.Fatalf("Expected the sync with 3 live peers to count")
+	}
+	if behind {
+		t.Errorf("A replica in the same state as its peers is not behind: its timers must run")
+	}
+	r.store.Close()
+}
+
 // TestNewViewLetsLaggingReplicasCatchUp covers a full watermark window with no stable
 // checkpoint: only the lagging replica can complete the quorum for the checkpoint, so the
 // replicas that already executed the window must still vote when the new view re-proposes it.

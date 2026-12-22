@@ -138,10 +138,28 @@ for tool in curl jq; do
     fi
 done
 
-# Ensure binaries are compiled
+# Ensure binaries are compiled, and rebuilt when the Go sources changed after them (otherwise an
+# old build would be pushed to the containers without any warning)
 log_info "Ensuring all static Go binaries are compiled in ./bin/..."
-if [ ! -d "bin" ] || [ ! -f "bin/registry" ] || [ ! -f "bin/health_exporter" ] || [ ! -f "bin/bft_keygen" ] || [ ! -f "bin/mtd_controller" ] || [ ! -f "bin/mtd_decoy" ]; then
-    ./build_binaries.sh
+DEPLOYED_BINARIES=(registry storage ingestion analytics temperature health_exporter diagnostics_exporter bft_keygen mtd_controller mtd_decoy)
+NEEDS_BUILD=""
+for b in "${DEPLOYED_BINARIES[@]}"; do
+    if [ ! -f "bin/$b" ]; then
+        NEEDS_BUILD="bin/$b is missing"
+        break
+    fi
+    newer=$(find cmd internal go.mod go.sum \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -newer "bin/$b" -print -quit 2>/dev/null || true)
+    if [ -n "$newer" ]; then
+        NEEDS_BUILD="$newer is newer than bin/$b"
+        break
+    fi
+done
+if [ -n "$NEEDS_BUILD" ]; then
+    log_info "Rebuilding the binaries ($NEEDS_BUILD)..."
+    if ! ./build_binaries.sh; then
+        log_error "./build_binaries.sh failed."
+        exit 1
+    fi
 fi
 log_success "All static Go binaries compiled successfully."
 

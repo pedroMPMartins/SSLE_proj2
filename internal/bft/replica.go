@@ -134,6 +134,7 @@ type Replica struct {
 	// peersExecuted is the highest request that f + 1 peers report as executed (so at least
 	// one correct replica executed it): above lastExecuted, this replica is the one behind.
 	peersExecuted uint64
+	peersSynced   bool // f + 1 peers answered a sync since the replica started
 
 	// metrics
 	executedTotal       uint64

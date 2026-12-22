@@ -54,13 +54,15 @@ func (r *Replica) timerLoop() {
 	}
 }
 
-// behindLocked reports whether this replica's execution is behind the others: it is
-// transferring state, a stable checkpoint is above its last executed request, or f + 1 peers
-// (at least one of them correct) executed more than it did. A request that is not executed
-// then waits for the replica itself, not for the primary. A primary that withholds requests
-// cannot use this: no correct replica gets ahead, so the timers of all of them run.
+// behindLocked reports whether this replica's execution may be behind the others: it has not
+// yet heard from f + 1 peers since it started (so it cannot tell), it is transferring state, a
+// stable checkpoint is above its last executed request, or f + 1 peers (at least one of them
+// correct) executed more than it did. A request that is not executed then waits for the
+// replica itself, not for the primary. A primary that withholds requests cannot use this: no
+// correct replica gets ahead, so the timers of all of them run. Waiting for f + 1 peers costs
+// no liveness: a view change needs 2f + 1 live replicas anyway.
 func (r *Replica) behindLocked() bool {
-	return r.transferring || r.lastExecuted < r.stableSeq || r.lastExecuted < r.peersExecuted
+	return !r.peersSynced || r.transferring || r.lastExecuted < r.stableSeq || r.lastExecuted < r.peersExecuted
 }
 
 // preparedCertsLocked collects prepared certificates above the stable checkpoint.

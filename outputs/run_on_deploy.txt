@@ -1,0 +1,910 @@
+
+==========================================================================================
+  SSLE Project 2 - Attack Tolerance on the Incus deployment (deploy.sh)
+==========================================================================================
+
+  How to read this demo:
+    # text          an explanation printed by this script
+    $ command       the exact command the script runs next
+    | output        that command's output, unmodified
+    CHECK PASS/FAIL   the script's verdict, computed from the output above it
+  Services run in Incus containers; the MTD controller runs on this host (http://10.255.255.1:7070).
+  Attacks come from the ssle-atk-* containers. Outputs go to /tmp/ssle_deploy_demo.
+
+==========================================================================================
+ PART 0  The deployment under test
+==========================================================================================
+
+--- 0.1  Containers, controller, monitoring ---
+  # deploy.sh built: the registry, 4 BFT replicas, a pool of ingestion containers (the moving
+  # gateway), analytics, a sensor, exporters, Prometheus with Alertmanager, and Wazuh. The
+  # MTD controller runs on the host. Throw-away attacker containers are created now.
+  (creating 8 attacker containers from images:ubuntu/22.04; setup log: /tmp/ssle_deploy_demo/attackers_setup.log)
+  $ incus list -c ns4 'ssle-|prometheus-|wazuh-'
+  | +----------------------+---------+-----------------------+
+  | |         NAME         |  STATE  |         IPV4          |
+  | +----------------------+---------+-----------------------+
+  | | prometheus-container | RUNNING | 10.255.255.13 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-analytics       | RUNNING | 10.255.255.9 (eth0)   |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-flood       | RUNNING | 10.255.255.81 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-forger      | RUNNING | 10.255.255.228 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-replay      | RUNNING | 10.255.255.23 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-scout       | RUNNING | 10.255.255.132 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-shellshock  | RUNNING | 10.255.255.17 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-stale       | RUNNING | 10.255.255.141 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-tamper      | RUNNING | 10.255.255.10 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-atk-unsigned    | RUNNING | 10.255.255.75 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-exporter        | RUNNING | 10.255.255.202 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-ingestion-p1    | RUNNING | 10.255.255.93 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-ingestion-p2    | RUNNING | 10.255.255.145 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-ingestion-p3    | RUNNING | 10.255.255.45 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-registry        | RUNNING | 10.255.255.249 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-storage-r1      | RUNNING | 10.255.255.79 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-storage-r2      | RUNNING | 10.255.255.252 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-storage-r3      | RUNNING | 10.255.255.35 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | ssle-storage-r4      | RUNNING | 10.255.255.109 (eth0) |
+  | +----------------------+---------+-----------------------+
+  | | ssle-temperature     | RUNNING | 10.255.255.90 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  | | wazuh-container      | RUNNING | 10.255.255.84 (eth0)  |
+  | +----------------------+---------+-----------------------+
+  CHECK PASS 4 BFT replica containers running
+  CHECK PASS 3 ingestion pool containers running
+  CHECK PASS Prometheus and Wazuh containers running
+  CHECK PASS 8 attacker containers running with an address
+  $ curl -s -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/status | jq -c '{backend, pool, pool_images, active: .active.url, interval_secs, overlap_secs, drain_secs, cooldown_secs, decoy_secs}'
+  | {"backend":"incus","pool":["ssle-ingestion-p1","ssle-ingestion-p2","ssle-ingestion-p3"],"pool_images":{"ssle-ingestion-p1":"ubuntu-22.04","ssle-ingestion-p2":"debian-12","ssle-ingestion-p3":"ubuntu-22.04"},"active":"http://10.255.255.145:41668","interval_secs":60,"overlap_secs":10,"drain_secs":5,"cooldown_secs":15,"decoy_secs":300}
+  CHECK PASS The controller drives the Incus pool and has an active gateway
+  $ incus exec wazuh-container -- /var/ossec/bin/agent_control -l | grep -E 'Name: (ssle-|wazuh-container)'
+  |    ID: 000, Name: wazuh-container (server), IP: 127.0.0.1, Active/Local
+  |    ID: 001, Name: ssle-ingestion-p1, IP: any, Active
+  |    ID: 002, Name: ssle-ingestion-p2, IP: any, Active
+  |    ID: 003, Name: ssle-ingestion-p3, IP: any, Active
+  |    ID: 004, Name: ssle-registry, IP: any, Active
+  |    ID: 005, Name: ssle-storage-r1, IP: any, Active
+  |    ID: 006, Name: ssle-storage-r2, IP: any, Active
+  |    ID: 007, Name: ssle-storage-r3, IP: any, Active
+  |    ID: 008, Name: ssle-storage-r4, IP: any, Active
+  |    ID: 009, Name: ssle-analytics, IP: any, Active
+  CHECK PASS A Wazuh agent is active on every core container (9)
+  # Wazuh's firewall-drop blocks an attacker on every agent. No deployment address may be
+  # blocked before the demo starts (the host 10.255.255.1 is the MTD controller's address):
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3 ssle-registry ssle-storage-r1 ssle-storage-r2 ssle-storage-r3 ssle-storage-r4 ssle-analytics; do incus exec $c -- iptables -S INPUT | grep -- '-j DROP' | sed "s/^/$c: /"; done
+  | (no output)
+  CHECK PASS No deployment address (host, services, replicas) is blocked
+
+--- 0.2  Service discovery and the hidden gateway ---
+  # The registry lists every service with its hierarchical name (FQSN). The moving gateway is
+  # only revealed to signed lookups (HMAC key of the sensors): an outsider must scan for it.
+  $ curl -s http://10.255.255.249:5050/services | jq -r '.[] | [.kind, .url, .name] | @tsv' | column -t
+  | temperature      http://ssle-temperature.incus:5000  pt-aveiro.lab-ssle.vm-node-1.incus:ssle-temperature.5f518fc1929c00ea3422f609eff4b70f.temperature
+  | analytics        http://ssle-analytics.incus:5003    pt-aveiro.lab-ssle.vm-node-1.incus:ssle-analytics.b306567b8986d4bc89a35aedb487e9c6.analytics
+  | storage-replica  http://ssle-storage-r1.incus:5002   pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica
+  | storage-replica  http://ssle-storage-r2.incus:5002   pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica
+  | storage-replica  http://ssle-storage-r3.incus:5002   pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica
+  | storage-replica  http://ssle-storage-r4.incus:5002   pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r4.r4.storage-replica
+  CHECK PASS 4 storage replicas registered with their FQSN
+  CHECK PASS The ingestion gateway is not in the unsigned listing
+  $ incus exec ssle-atk-scout -- python3 /usr/local/bin/demo_client.py lookup http://ssle-registry.incus:5050 /services/ingestion --unsigned
+  | HTTP 403 {"error":"Discovery of kind 'ingestion' requires a signed lookup"}
+  CHECK PASS Unsigned lookup from the attacker's container refused (HTTP 403)
+  $ python3 scripts/demo_client.py lookup http://10.255.255.249:5050 /services/ingestion
+  | HTTP 200 [{"name":"pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-93e8e60c.ingestion","kind":"ingestion","id":"ingestion-93e8e60c","url":"http://10.255.255.145:41668","location":{"region":"pt-aveiro","zone":"lab-ssle","physical_host":"vm-node-1","logical_env":"incus:ssle-ingestion-p2"},"timestamp":"2026-12-21T21:02:36.230297247Z"}]
+  CHECK PASS Signed lookup returns the gateway's current endpoint in the pool
+
+--- 0.3  Signed telemetry through the gateway into the BFT storage ---
+  # The sensor container signs a reading every 5 s. The gateway verifies it, then writes it
+  # to the replicated storage and waits for f + 1 = 2 matching replies.
+  $ curl -s http://10.255.255.90:5000/status | jq -c '{ingest_url, readings_sent, readings_accepted, readings_lost, retries}'
+  | {"ingest_url":"http://10.255.255.145:41668","readings_sent":166,"readings_accepted":166,"readings_lost":0,"retries":0}
+  CHECK PASS The sensor is delivering readings
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 21.5
+  | resolved gateway http://10.255.255.145:41668 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r3"],"divergent_replicas":[],"result":"stored","seq":167,"status":"stored","temperature":21.5}
+  CHECK PASS Signed reading stored (HTTP 200) and confirmed by at least 2 replicas
+  $ curl -s http://10.255.255.9:5003/average | jq -c .
+  | {"average_temperature":25.24,"count":167,"snapshot_seq":167,"state_digest":"9b37085103444477159b414be723f13004b5c7e8bb83a8e67201db5cc9488150","agreeing_replicas":["r1","r2"],"divergent_replicas":[]}
+  CHECK PASS Analytics answers from a snapshot that 2f + 1 replicas agree on
+
+==========================================================================================
+ PART A  BFT replicated storage: 4 replicas tolerate f = 1 Byzantine replica
+==========================================================================================
+  # Threat: a storage node crashes, lies about the data, or is impersonated.
+  # Why it matters: in Project 1 one SQLite node held every reading (a single point of failure).
+  # Mechanism: 4 replicas (one container each) order every write with PBFT, all messages signed
+  # with Ed25519; clients accept a result only when f + 1 = 2 replicas return the same one.
+  # Why it works: any two quorums of 2f + 1 = 3 replicas share at least one honest replica.
+
+--- A.1  Normal operation ---
+  # All replicas execute the same requests in the same order: same view, same last executed
+  # request, same state digest (a hash of the stored data).
+  $ for ip in 10.255.255.79 10.255.255.252 10.255.255.35 10.255.255.109; do curl -s -m 3 http://$ip:5002/bft/status | jq -c '{replica_id, view, last_executed, stable_seq, state_digest: .state_digest[0:16]}' | grep . || echo "$ip: no answer"; done
+  | {"replica_id":"r1","view":0,"last_executed":168,"stable_seq":150,"state_digest":"7fa7a80dc4f5f5c7"}
+  | {"replica_id":"r2","view":0,"last_executed":168,"stable_seq":150,"state_digest":"7fa7a80dc4f5f5c7"}
+  | {"replica_id":"r3","view":0,"last_executed":168,"stable_seq":150,"state_digest":"7fa7a80dc4f5f5c7"}
+  | {"replica_id":"r4","view":0,"last_executed":168,"stable_seq":150,"state_digest":"7fa7a80dc4f5f5c7"}
+  CHECK PASS All 4 replicas report the same last_executed and state digest
+
+--- A.2  Forged consensus messages from outside the replica set ---
+  # Threat: an attacker who reaches the replicas injects PRE-PREPARE/PREPARE/COMMIT messages
+  # and client writes with forged or missing signatures. Defense: every message is verified.
+  # Wazuh reads the replicas' logs; the forger may also be blocked for its request rate.
+  $ incus exec ssle-atk-forger -- attacker -mode bft-forge -target http://ssle-storage-r1.incus:5002,http://ssle-storage-r2.incus:5002,http://ssle-storage-r3.incus:5002,http://ssle-storage-r4.incus:5002 -requests 40 -concurrency 2 -delay 0 2>&1 | grep -E 'Successful|Forbidden|Total'
+  | 2026/12/21 21:03:06   Total Reqs (-n):  40 (0 = time-based)
+  |   Total Completed Reqs:  40
+  |   Successful (2xx):      0 (0.0%)
+  |   Forbidden/Blocked:     40 (100.0%)
+  CHECK PASS No forged message or write accepted (0 x 2xx)
+  CHECK PASS Forgeries rejected with HTTP 403
+  $ curl -s http://10.255.255.79:5002/metrics | grep '^bft_rejected_messages_total'
+  | bft_rejected_messages_total{replica="r1",fqsn="pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica",reason="bad_signature"} 4
+  | bft_rejected_messages_total{replica="r1",fqsn="pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica",reason="invalid_client_request"} 4
+  | bft_rejected_messages_total{replica="r1",fqsn="pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica",reason="unknown_sender"} 2
+  CHECK PASS Replica r1 counts the rejected messages
+  # Waiting for Wazuh to raise the forged-message alerts (source 10.255.255.228)...
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select((.rule.id == "100210" or .rule.id == "100211") and .data.srcip == "10.255.255.228") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 2
+  | 100210	10	ssle-storage-r4	10.255.255.228	SSLE SIEM Alert: Forged or unauthenticated BFT consensus message sent to a storage replica
+  | 100210	10	ssle-storage-r4	10.255.255.228	SSLE SIEM Alert: Forged or unauthenticated BFT consensus message sent to a storage replica
+  CHECK PASS Wazuh alert: forged BFT messages from the attacker's address 10.255.255.228
+
+--- A.3  A backup replica goes down ---
+  # Threat: a replica crashes or is taken down. The primary is r1; r4 is stopped now
+  # (systemd restarts a crashed replica within 2 s, so the demo stops its service).
+  # Defense: a quorum of 2f + 1 = 3 replicas is enough to commit. Prometheus reports the outage.
+  # Stopping replica r4 (container ssle-storage-r4):
+  $ incus exec ssle-storage-r4 -- systemctl stop ssle-storage-replica
+  | (no output)
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 22.1
+  | resolved gateway http://10.255.255.145:41668 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r2"],"divergent_replicas":[],"result":"stored","seq":170,"status":"stored","temperature":22.1}
+  CHECK PASS Reading 22.1 committed with r4 down
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 22.2
+  | resolved gateway http://10.255.255.145:41668 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r2"],"divergent_replicas":[],"result":"stored","seq":171,"status":"stored","temperature":22.2}
+  CHECK PASS Reading 22.2 committed with r4 down
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 22.3
+  | resolved gateway http://10.255.255.145:41668 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r3"],"divergent_replicas":[],"result":"stored","seq":173,"status":"stored","temperature":22.3}
+  CHECK PASS Reading 22.3 committed with r4 down
+  # Waiting for Prometheus to fire BFTReplicaDown (the replica must be down for 15 s)...
+  $ curl -s http://10.255.255.13:9090/api/v1/alerts | jq -c '.data.alerts[] | select(.labels.alertname == "BFTReplicaDown") | {alert: .labels.alertname, instance: .labels.instance, state, since: .activeAt}'
+  | {"alert":"BFTReplicaDown","instance":"ssle-storage-r4.incus:5002","state":"firing","since":"2026-12-21T21:03:16.705969579Z"}
+  CHECK PASS Prometheus fired BFTReplicaDown for r4
+  # r4 restarts with its old database. It missed requests, so it catches up at the next
+  # stable checkpoint (every 50 requests) by state transfer. One signed reading every 2 s until then:
+  $ incus exec ssle-storage-r4 -- sh -c 'systemctl unset-environment BFT_BYZANTINE_MODE; systemctl restart ssle-storage-replica'
+  | (no output)
+  # (51 readings were written)
+  $ for ip in 10.255.255.79 10.255.255.252 10.255.255.35 10.255.255.109; do curl -s -m 3 http://$ip:5002/bft/status | jq -c '{replica_id, view, last_executed, stable_seq, state_digest: .state_digest[0:16]}' | grep . || echo "$ip: no answer"; done
+  | {"replica_id":"r1","view":0,"last_executed":250,"stable_seq":250,"state_digest":"a8d3a826727b8d65"}
+  | {"replica_id":"r2","view":0,"last_executed":250,"stable_seq":250,"state_digest":"a8d3a826727b8d65"}
+  | {"replica_id":"r3","view":0,"last_executed":250,"stable_seq":250,"state_digest":"a8d3a826727b8d65"}
+  | {"replica_id":"r4","view":0,"last_executed":250,"stable_seq":250,"state_digest":"a8d3a826727b8d65"}
+  CHECK PASS r4 caught up: all 4 replicas in the same state again
+  $ curl -s http://10.255.255.109:5002/metrics | grep '^bft_state_transfers_total'
+  | bft_state_transfers_total{replica="r4",fqsn="pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r4.r4.storage-replica"} 2
+  CHECK PASS r4 used state transfer
+
+--- A.4  Primary goes down, then an equivocating primary ---
+  # Threat 1: the primary (r1, view 0) goes down, so nothing gets ordered.
+  # Threat 2: the next primary in line (r2) is compromised and sends conflicting orderings
+  # to different backups. r2 restarts with BFT_BYZANTINE_MODE=equivocate, then r1 is stopped.
+  # Defense: backups commit only with 2f + 1 matching messages; when a request is not executed
+  # in time they suspect the primary and move to the next view (view change).
+  $ incus exec ssle-storage-r2 -- sh -c 'systemctl set-environment BFT_BYZANTINE_MODE=equivocate; systemctl restart ssle-storage-replica'
+  | (no output)
+  $ incus exec ssle-storage-r2 -- journalctl -u ssle-storage-replica -n 400 --no-pager -o cat | grep 'listening' | tail -n 1
+  | 2026/12/21 21:05:29 Storage replica r2 listening on :5002 (BFT n=4 f=1, FQSN: pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica, Byzantine mode: equivocate, DoS Defense: RateLimit=true [RPS=30.0])
+  CHECK PASS r2 runs in Byzantine mode equivocate (its own start-up line)
+  # Writing until r2 is in the same view and state as the others (it must be able to lead)...
+  CHECK PASS All 4 replicas in the same state before r1 goes down
+  # Stopping replica r1 (container ssle-storage-r1):
+  $ incus exec ssle-storage-r1 -- systemctl stop ssle-storage-replica
+  | (no output)
+  # Writing until a write commits again (the first attempts wait for the view changes)...
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 23.1
+  | resolved gateway http://10.255.255.93:41152 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r2","r4"],"divergent_replicas":[],"result":"stored","seq":254,"status":"stored","temperature":23.1}
+  CHECK PASS Writes commit again after the view changes
+  $ incus exec ssle-storage-r2 -- journalctl -u ssle-storage-replica --since @1797887129 --no-pager -o cat | grep '\[BYZANTINE\]' | tail -n 1
+  | (no output)
+  CHECK FAIL r2 did equivocate as primary (its own log)
+  $ incus exec ssle-storage-r3 -- awk '$2 >= "ts=2026-12-21T21:01:59Z"' /var/log/ssle/bft_events.log | grep 'type=view_change' | grep -E 'suspected_primary=(r1|r2) ' | tail -n 2
+  | [BFT_EVENT] ts=2026-12-21T21:05:32Z type=view_change replica=r3 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica from_view=0 to_view=1 suspected_primary=r1 new_primary=r2
+  | [BFT_EVENT] ts=2026-12-21T21:05:36Z type=view_change replica=r3 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica from_view=0 to_view=2 suspected_primary=r1 new_primary=r3
+  CHECK PASS Backups suspected the stopped primary r1 or the equivocating r2
+  $ curl -s http://10.255.255.35:5002/health | jq -c '{replica_id, view, primary}'
+  | {"replica_id":"r3","view":2,"primary":"r3"}
+  CHECK PASS An honest replica leads now (r3; neither r1 nor r2)
+  # r1 restarts and r2 is restored to honest code; both rejoin in the new view.
+  $ incus exec ssle-storage-r1 -- sh -c 'systemctl unset-environment BFT_BYZANTINE_MODE; systemctl restart ssle-storage-replica'
+  | (no output)
+  $ incus exec ssle-storage-r2 -- sh -c 'systemctl unset-environment BFT_BYZANTINE_MODE; systemctl restart ssle-storage-replica'
+  | (no output)
+  $ for ip in 10.255.255.79 10.255.255.252 10.255.255.35 10.255.255.109; do curl -s -m 3 http://$ip:5002/bft/status | jq -c '{replica_id, view, last_executed, stable_seq, state_digest: .state_digest[0:16]}' | grep . || echo "$ip: no answer"; done
+  | {"replica_id":"r1","view":3,"last_executed":258,"stable_seq":250,"state_digest":"eca3c262aa2d846f"}
+  | {"replica_id":"r2","view":3,"last_executed":258,"stable_seq":250,"state_digest":"eca3c262aa2d846f"}
+  | {"replica_id":"r3","view":3,"last_executed":258,"stable_seq":250,"state_digest":"eca3c262aa2d846f"}
+  | {"replica_id":"r4","view":3,"last_executed":258,"stable_seq":250,"state_digest":"eca3c262aa2d846f"}
+  CHECK PASS All 4 replicas in the same view and state
+
+--- A.5  Tampering replica ---
+  # Threat: a compromised replica stores and reports altered temperatures.
+  # r2 restarts with BFT_BYZANTINE_MODE=tamper.
+  # Defense: clients accept a result only when f + 1 replicas return the same answer.
+  $ incus exec ssle-storage-r2 -- sh -c 'systemctl set-environment BFT_BYZANTINE_MODE=tamper; systemctl restart ssle-storage-replica'
+  | (no output)
+  $ incus exec ssle-storage-r2 -- journalctl -u ssle-storage-replica -n 400 --no-pager -o cat | grep 'listening' | tail -n 1
+  | 2026/12/21 21:05:45 Storage replica r2 listening on :5002 (BFT n=4 f=1, FQSN: pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica, Byzantine mode: tamper, DoS Defense: RateLimit=true [RPS=30.0])
+  CHECK PASS r2 runs in Byzantine mode tamper (its own start-up line)
+  # Writing until r2 has caught up with the others...
+  # Writing readings until a reply of r2 has been caught disagreeing (at least 3, at most 6):
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 23.45
+  | resolved gateway http://10.255.255.93:41152 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r4"],"divergent_replicas":[],"result":"stored","seq":260,"status":"stored","temperature":23.45}
+  CHECK PASS Reading 23.45 stored with its true value; r2 is not among the agreeing replicas
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 23.55
+  | resolved gateway http://10.255.255.93:41152 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r4"],"divergent_replicas":[],"result":"stored","seq":261,"status":"stored","temperature":23.55}
+  CHECK PASS Reading 23.55 stored with its true value; r2 is not among the agreeing replicas
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 23.65
+  | resolved gateway http://10.255.255.93:41152 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r3"],"divergent_replicas":[],"result":"stored","seq":262,"status":"stored","temperature":23.65}
+  CHECK PASS Reading 23.65 stored with its true value; r2 is not among the agreeing replicas
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 23.75
+  | resolved gateway http://10.255.255.93:41152 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r1","r4"],"divergent_replicas":[],"result":"stored","seq":264,"status":"stored","temperature":23.75}
+  CHECK PASS Reading 23.75 stored with its true value; r2 is not among the agreeing replicas
+  $ for ip in 10.255.255.79 10.255.255.252 10.255.255.35 10.255.255.109; do curl -s -m 3 http://$ip:5002/bft/status | jq -c '{replica_id, view, last_executed, stable_seq, state_digest: .state_digest[0:16]}' | grep . || echo "$ip: no answer"; done
+  | {"replica_id":"r1","view":3,"last_executed":264,"stable_seq":250,"state_digest":"77ce65389ee7b2c0"}
+  | {"replica_id":"r2","view":3,"last_executed":264,"stable_seq":250,"state_digest":"f5328da71c866902"}
+  | {"replica_id":"r3","view":3,"last_executed":264,"stable_seq":250,"state_digest":"77ce65389ee7b2c0"}
+  | {"replica_id":"r4","view":3,"last_executed":264,"stable_seq":250,"state_digest":"77ce65389ee7b2c0"}
+  CHECK PASS The 3 honest replicas agree; r2 holds a different state (its stored values were altered)
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3 ssle-analytics; do incus exec $c -- awk '$2 >= "ts=2026-12-21T21:01:59Z"' /var/log/ssle/bft_events.log; done | grep 'type=divergent_reply' | tail -n 2
+  | [BFT_EVENT] ts=2026-12-21T21:05:49Z type=divergent_reply client=ingestion seq=263 divergent_replicas=[r2] agreeing_replicas=[r1 r4]
+  CHECK PASS The BFT clients (gateway, analytics) logged r2's divergent replies
+  # Waiting for Wazuh to raise the faulty-replica alert (rule 100204)...
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select(.rule.id == "100204" or .rule.id == "100205") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 2
+  | 100204	10	ssle-ingestion-p1	-	SSLE SIEM Alert: Faulty BFT replica [r2] returned a reply that disagrees with the quorum (client ing
+  CHECK PASS Wazuh alert: faulty BFT replica [r2]
+  # r2 is restored to honest code; its database still holds the tampered values. It finds
+  # out at the next checkpoint (every 50 executed requests on the deployment).
+  $ incus exec ssle-storage-r2 -- sh -c 'systemctl unset-environment BFT_BYZANTINE_MODE; systemctl restart ssle-storage-replica'
+  | (no output)
+  # Writing one signed reading every 2 s until the checkpoint (at most 70)...
+  # (27 readings were written)
+  $ incus exec ssle-storage-r2 -- awk '$2 >= "ts=2026-12-21T21:01:59Z"' /var/log/ssle/bft_events.log | grep 'type=state_repair' | tail -n 1
+  | [BFT_EVENT] ts=2026-12-21T21:06:45Z type=state_repair replica=r2 fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica reason=state_divergence action=reset_and_state_transfer
+  CHECK PASS r2 detected its corrupted state at a checkpoint and repaired it
+  $ for ip in 10.255.255.79 10.255.255.252 10.255.255.35 10.255.255.109; do curl -s -m 3 http://$ip:5002/bft/status | jq -c '{replica_id, view, last_executed, stable_seq, state_digest: .state_digest[0:16]}' | grep . || echo "$ip: no answer"; done
+  | {"replica_id":"r1","view":3,"last_executed":303,"stable_seq":300,"state_digest":"28441c804fd21eb3"}
+  | {"replica_id":"r2","view":3,"last_executed":303,"stable_seq":300,"state_digest":"28441c804fd21eb3"}
+  | {"replica_id":"r3","view":3,"last_executed":303,"stable_seq":300,"state_digest":"28441c804fd21eb3"}
+  | {"replica_id":"r4","view":3,"last_executed":303,"stable_seq":300,"state_digest":"28441c804fd21eb3"}
+  CHECK PASS All 4 replicas in the same state again
+
+--- A.6  Beyond the threshold: f + 1 = 2 replicas down ---
+  # Limit: with n = 4 the system tolerates only f = 1 fault. r1 and r2 are stopped: no quorum
+  # of 2f + 1 = 3 can form, so writes and reads must fail instead of returning unsafe results.
+  # Stopping replica r1 (container ssle-storage-r1):
+  $ incus exec ssle-storage-r1 -- systemctl stop ssle-storage-replica
+  | (no output)
+  # Stopping replica r2 (container ssle-storage-r2):
+  $ incus exec ssle-storage-r2 -- systemctl stop ssle-storage-replica
+  | (no output)
+  $ python3 scripts/demo_client.py --timeout 30 ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 25.5
+  | resolved gateway http://10.255.255.45:30563 (signed registry lookup)
+  | HTTP 504 {"error":"BFT storage did not return f+1 matching replies: no f+1 matching replies for write (replies: none)"}
+  CHECK PASS The write is not committed with 2 of 4 replicas down
+  $ curl -s -m 30 -w ' HTTP %{http_code}\n' http://10.255.255.9:5003/average
+  | {"error":"BFT storage did not return f+1 matching snapshot replies: no f+1 matching replies for read: only 2 of 3 replicas reported status"}
+  |  HTTP 503
+  CHECK PASS Analytics refuses to answer without a quorum
+  # Waiting for Prometheus to fire BFTQuorumLost (more than f replicas down for 10 s)...
+  $ curl -s http://10.255.255.13:9090/api/v1/alerts | jq -c '.data.alerts[] | select(.labels.alertname == "BFTQuorumLost") | {alert: .labels.alertname, state, summary: .annotations.summary}'
+  | {"alert":"BFTQuorumLost","state":"firing","summary":"BFT storage lost its quorum (2 replicas down, more than f)"}
+  CHECK PASS Prometheus fired BFTQuorumLost
+  # Both replicas come back: liveness returns.
+  $ incus exec ssle-storage-r1 -- sh -c 'systemctl unset-environment BFT_BYZANTINE_MODE; systemctl restart ssle-storage-replica'
+  | (no output)
+  $ incus exec ssle-storage-r2 -- sh -c 'systemctl unset-environment BFT_BYZANTINE_MODE; systemctl restart ssle-storage-replica'
+  | (no output)
+  $ python3 scripts/demo_client.py ingest --registry http://10.255.255.249:5050 --device demo-sensor --temp 25.8
+  | resolved gateway http://10.255.255.145:50930 (signed registry lookup)
+  | HTTP 200 {"agreeing_replicas":["r3","r4"],"divergent_replicas":[],"result":"stored","seq":319,"status":"stored","temperature":25.8}
+  CHECK PASS Writes commit again
+  $ for ip in 10.255.255.79 10.255.255.252 10.255.255.35 10.255.255.109; do curl -s -m 3 http://$ip:5002/bft/status | jq -c '{replica_id, view, last_executed, stable_seq, state_digest: .state_digest[0:16]}' | grep . || echo "$ip: no answer"; done
+  | {"replica_id":"r1","view":9,"last_executed":319,"stable_seq":300,"state_digest":"47872e9fe2ecc7cb"}
+  | {"replica_id":"r2","view":9,"last_executed":319,"stable_seq":300,"state_digest":"47872e9fe2ecc7cb"}
+  | {"replica_id":"r3","view":9,"last_executed":319,"stable_seq":300,"state_digest":"47872e9fe2ecc7cb"}
+  | {"replica_id":"r4","view":9,"last_executed":319,"stable_seq":300,"state_digest":"47872e9fe2ecc7cb"}
+  CHECK PASS All 4 replicas converge after every fault scenario
+  $ python3 scripts/demo_client.py lookup http://10.255.255.249:5050 /services/locate/r2 | cut -c1-220
+  | HTTP 200 {"incident":{"administrative_domain":"pt-aveiro/lab-ssle","fqsn":"pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica","kind":"storage-replica","logical_env":"incus:ssle-storage-r2","physical_h
+  CHECK PASS A faulty replica is located by its ID through the registry (FQSN, host, container)
+
+==========================================================================================
+ PART B  Moving Target Defense: the ingestion gateway keeps changing its endpoint
+==========================================================================================
+  # Threat: an attacker maps the internet-facing gateway once, then attacks that address.
+  # Why it matters: a static endpoint keeps the attacker's reconnaissance valid forever.
+  # Mechanism: the controller moves the gateway to a random pool container and port (timer and
+  # alerts); only its signed registry entries count; sensors re-resolve through signed lookups;
+  # retired endpoints get a logging decoy; members differ in base image and build.
+  # Why it works: the attacker's knowledge expires at every rotation, while legitimate clients
+  # learn the new address through a channel the attacker cannot use.
+
+--- B.1  Registry hardening: only the controller can move the gateway ---
+  # Threat: redirect the sensors by rewriting the registry entry (Project 1 rogue registration).
+  # Defense: ingestion entries need the controller's Ed25519 signature; discovery needs an HMAC.
+  $ incus exec ssle-atk-scout -- attacker -mode rogue-register -registry http://ssle-registry.incus:5050 -target http://10.255.255.132:6666 -admin-token ssle-admin-secret-token-2026 2>/dev/null | grep '^ROGUE'
+  | ROGUE register_ingestion_unsigned=403
+  | ROGUE register_INGESTION_case_bypass=403
+  | ROGUE register_ingestion_forged_signature=403
+  | ROGUE register_storage-replica_r1_unsigned=403
+  | ROGUE unsigned_discovery_of_ingestion=403
+  | ROGUE deregister_replica_r1_unsigned=403
+  | ROGUE deregister_replica_r1_with_admin_token=403
+  CHECK PASS Every rogue registry operation rejected (HTTP 403)
+  $ python3 scripts/demo_client.py lookup http://10.255.255.249:5050 /services/ingestion
+  | HTTP 200 [{"name":"pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-3371e1c1.ingestion","kind":"ingestion","id":"ingestion-3371e1c1","url":"http://10.255.255.145:50930","location":{"region":"pt-aveiro","zone":"lab-ssle","physical_host":"vm-node-1","logical_env":"incus:ssle-ingestion-p2"},"timestamp":"2026-12-21T21:07:49.505070294Z"}]
+  CHECK PASS The registry still has one gateway entry: the controller's http://10.255.255.145:50930
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select(.rule.id == "100109" and .data.srcip == "10.255.255.132") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 2
+  | 100109	10	ssle-registry	10.255.255.132	SSLE SIEM Alert: Unsigned or forged registry write for a protected service kind blocked (traffic red
+  | 100109	10	ssle-registry	10.255.255.132	SSLE SIEM Alert: Unsigned or forged registry write for a protected service kind blocked (traffic red
+  CHECK PASS Wazuh alert: rogue registry write from 10.255.255.132 (rule 100109, alert only)
+
+--- B.2  Rotation under live traffic ---
+  # The controller starts a new instance on a random pool container and port, registers it
+  # (signed), keeps the old one serving for 10 s, then drains it for 5 s and stops it. The
+  # sensor container sends a reading every 5 s and re-resolves the gateway through the registry.
+  $ curl -s -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/status | jq -c '.active | {url, member, image, variant, service_id}'
+  | {"url":"http://10.255.255.145:50930","member":"ssle-ingestion-p2","image":"debian-12","variant":"v14c3332f","service_id":"ingestion-3371e1c1"}
+  $ curl -s http://10.255.255.90:5000/status | jq -c '{ingest_url, readings_sent, readings_accepted, readings_lost, retries}'
+  | {"ingest_url":"http://10.255.255.145:50930","readings_sent":223,"readings_accepted":212,"readings_lost":11,"retries":0}
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/rotate | jq -c '.rotation | {trigger, old: .old.url, new: .new.url, new_member: .new.member, new_image: .new.image, new_variant: .new.variant, duration_ms}'
+  | {"trigger":"manual","old":"http://10.255.255.145:50930","new":"http://10.255.255.45:44436","new_member":"ssle-ingestion-p3","new_image":"ubuntu-22.04","new_variant":"vc4520a91","duration_ms":185}
+  CHECK PASS Rotation 1: new endpoint registered
+  $ curl -s -o /dev/null -w 'old endpoint http://10.255.255.145:50930: HTTP %{http_code}\n' http://10.255.255.145:50930/health
+  | old endpoint http://10.255.255.145:50930: HTTP 200
+  CHECK PASS The old endpoint still serves during the overlap
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/rotate | jq -c '.rotation | {trigger, old: .old.url, new: .new.url, new_member: .new.member, new_image: .new.image, new_variant: .new.variant, duration_ms}'
+  | {"trigger":"manual","old":"http://10.255.255.45:44436","new":"http://10.255.255.145:34580","new_member":"ssle-ingestion-p2","new_image":"debian-12","new_variant":"v14c3332f","duration_ms":311}
+  CHECK PASS Rotation 2: new endpoint registered
+  $ curl -s -o /dev/null -w 'old endpoint http://10.255.255.45:44436: HTTP %{http_code}\n' http://10.255.255.45:44436/health
+  | old endpoint http://10.255.255.45:44436: HTTP 200
+  CHECK PASS The old endpoint still serves during the overlap
+  # Waiting 27 s (overlap + drain) while the sensor keeps sending...
+  $ curl -s http://10.255.255.90:5000/status | jq -c '{ingest_url, readings_sent, readings_accepted, readings_lost, retries}'
+  | {"ingest_url":"http://10.255.255.145:34580","readings_sent":230,"readings_accepted":219,"readings_lost":11,"retries":0}
+  CHECK PASS Sensor kept delivering across both rotations (+7 accepted, +0 lost)
+  CHECK PASS The sensor follows the new endpoint
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3; do incus exec $c -- systemctl list-units --no-legend 'ssle-ingestion-mtd-*' 'ssle-mtd-decoy-*' | sed "s/^/$c: /"; done
+  | ssle-ingestion-p1:   ssle-mtd-decoy-41152.service loaded active running /usr/local/bin/mtd_decoy
+  | ssle-ingestion-p2:   ssle-ingestion-mtd-34580.service loaded active running /usr/local/bin/ingestion
+  | ssle-ingestion-p2:   ssle-mtd-decoy-33145.service     loaded active running /usr/local/bin/mtd_decoy
+  | ssle-ingestion-p2:   ssle-mtd-decoy-50930.service     loaded active running /usr/local/bin/mtd_decoy
+  | ssle-ingestion-p2:   ssle-mtd-decoy-51160.service     loaded active running /usr/local/bin/mtd_decoy
+  | ssle-ingestion-p3:   ssle-mtd-decoy-30563.service loaded active running /usr/local/bin/mtd_decoy
+  | ssle-ingestion-p3:   ssle-mtd-decoy-39813.service loaded active running /usr/local/bin/mtd_decoy
+  | ssle-ingestion-p3:   ssle-mtd-decoy-44436.service loaded active running /usr/local/bin/mtd_decoy
+  CHECK PASS Exactly 1 ingestion instance left running in the pool (the others are decoys)
+
+--- B.3  Decoys on retired endpoints ---
+  # A retired endpoint is not simply closed: for 300 s a decoy holds it, answers 410 Gone and
+  # logs every hit with its source. Sensors treat 410 as 'moved' and re-resolve; an attacker who
+  # keeps using the old address is now visible. Decoy hits only raise alerts: no block, no rotation.
+  $ incus exec ssle-atk-scout -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.145:50930 --unsigned
+  | HTTP 410 {"error":"gone","detail":"this endpoint no longer exists"}
+  CHECK PASS The retired endpoint answers 410 Gone
+  $ incus exec ssle-atk-scout -- attacker -mode mtd-stale -skip-scan -target http://10.255.255.145:50930 -duration 6 -concurrency 1 -delay 300 2>/dev/null | grep '^STALE_'
+  | STALE_ANSWERED=0
+  | STALE_CONN_ERRORS=0
+  | STALE_DECOY_ANSWERS=20
+  | STALE_RESULT=target_lost
+  | STALE_TARGET_LOST_AT_SECS=0
+  CHECK PASS Every request of the stale attacker got the decoy's 410 (none reached a gateway)
+  $ incus exec ssle-ingestion-p2 -- grep 'src=10.255.255.132 ' /var/log/ssle/mtd_decoy.log | tail -n 2
+  | MTD_DECOY_HIT ts=2026-12-21T21:09:17Z kind=request method=POST path=/ingest src=10.255.255.132 endpoint=http://10.255.255.145:50930 member=ssle-ingestion-p2 service_id=ingestion-3371e1c1 retired_secs=38.3 device=attacker-bot-01 suppressed=0
+  | MTD_DECOY_HIT ts=2026-12-21T21:09:18Z kind=request method=POST path=/ingest src=10.255.255.132 endpoint=http://10.255.255.145:50930 member=ssle-ingestion-p2 service_id=ingestion-3371e1c1 retired_secs=38.6 device=attacker-bot-01 suppressed=0
+  CHECK PASS The decoy on ssle-ingestion-p2 logged the hits with the attacker's address
+  # Waiting for Wazuh to raise the decoy alerts (100310 per hit, 100311 for repeated hits)...
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select((.rule.id == "100310" or .rule.id == "100311") and .data.srcip == "10.255.255.132") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 2
+  | 100310	5	ssle-ingestion-p2	10.255.255.132	SSLE MTD: 10.255.255.132 used retired endpoint http://10.255.255.145:50930 on ssle-ingestion-p2 37.7
+  | 100310	5	ssle-ingestion-p2	10.255.255.132	SSLE MTD: 10.255.255.132 used retired endpoint http://10.255.255.145:50930 on ssle-ingestion-p2 38.0
+  CHECK FAIL Wazuh alert: 10.255.255.132 keeps using a retired endpoint (rule 100311)
+  $ for c in ssle-ingestion-p2 ssle-registry; do echo "$c: $(incus exec $c -- iptables -S INPUT | grep -- '-s 10.255.255.132' | tr '\n' ' ')"; done
+  | ssle-ingestion-p2:
+  | ssle-registry:
+  CHECK PASS Decoy hits are alert-only: the scout is not blocked
+  $ curl -s -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/status | jq -c '.decoys[] | {url, member, expires_at}'
+  | {"url":"http://10.255.255.45:39813","member":"ssle-ingestion-p3","expires_at":"2026-12-21T16:09:19.526976192-05:00"}
+  | {"url":"http://10.255.255.145:51160","member":"ssle-ingestion-p2","expires_at":"2026-12-21T16:10:22.250056066-05:00"}
+  | {"url":"http://10.255.255.93:41152","member":"ssle-ingestion-p1","expires_at":"2026-12-21T16:11:08.78250048-05:00"}
+  | {"url":"http://10.255.255.145:33145","member":"ssle-ingestion-p2","expires_at":"2026-12-21T16:11:59.799240309-05:00"}
+  | {"url":"http://10.255.255.45:30563","member":"ssle-ingestion-p3","expires_at":"2026-12-21T16:12:59.717759566-05:00"}
+  | {"url":"http://10.255.255.145:50930","member":"ssle-ingestion-p2","expires_at":"2026-12-21T16:13:39.586719917-05:00"}
+  | {"url":"http://10.255.255.45:44436","member":"ssle-ingestion-p3","expires_at":"2026-12-21T16:13:49.794856631-05:00"}
+  CHECK PASS The controller tracks both decoys
+
+--- B.4  Attacker reconnaissance ---
+  # The attacker first asks the registry (refused without the sensors' key), then scans all
+  # 40001 ports of the range on the 3 pool containers to find the gateway.
+  $ incus exec ssle-atk-scout -- attacker -mode mtd-recon -registry http://ssle-registry.incus:5050 -scan-hosts 10.255.255.93,10.255.255.145,10.255.255.45 -scan-ports 20000-60000 2>/dev/null | grep '^RECON'
+  | RECON_REGISTRY_STATUS=403
+  | RECON_FOUND url=http://10.255.255.145:34580 service_id=ingestion-f1e0a96f
+  | RECON_SCAN_SECONDS=1.892
+  CHECK PASS The registry refused the attacker's discovery (HTTP 403)
+  CHECK PASS Only a port scan found the gateway
+
+--- B.5  An attack that Wazuh detects: block and move ---
+  # Another attacker scans once, then floods the address it found with forged readings. Wazuh
+  # sees the 401s in the gateway's access log (rule 100104): firewall-drop blocks the attacker on
+  # every agent, and the mtd-rotate active response asks the controller to move the gateway.
+  $ incus exec ssle-atk-stale -- attacker -mode mtd-stale -scan-hosts 10.255.255.93,10.255.255.145,10.255.255.45 -scan-ports 20000-60000 -duration 25 -concurrency 2 -delay 50 >> /tmp/ssle_deploy_demo/mtd_stale.out 2>&1 &
+  # started in the background as PID 117786
+  # Waiting for the attacker to finish...
+  $ sed -n '/Attack Timeline/,$p' /tmp/ssle_deploy_demo/mtd_stale.out
+  |   MTD Stale-Reconnaissance Attack Timeline
+  | ==============================================================
+  |   t(s)  | answered | rejected  | conn_error | decoy | target
+  |   0     | 40       | 40        | 0          | 0     | http://10.255.255.145:34580
+  |   1     | 22       | 22        | 0          | 0     | http://10.255.255.145:34580
+  |   3     | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   5     | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   7     | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   9     | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   11    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   13    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   15    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   18    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   20    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   22    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  |   24    | 0        | 0         | 2          | 0     | http://10.255.255.145:34580
+  | ==============================================================
+  | STALE_ANSWERED=62
+  | STALE_CONN_ERRORS=22
+  | STALE_DECOY_ANSWERS=0
+  | STALE_RESULT=target_lost
+  | STALE_TARGET_LOST_AT_SECS=3
+  CHECK PASS The attacker lost its target
+  CHECK PASS The attacker's forged readings were rejected first
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select(.rule.id == "100104" and .data.srcip == "10.255.255.141") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 1
+  | 100104	11	ssle-ingestion-p2	10.255.255.141	SSLE SIEM Alert: Route/Signals Hijacking (MitM) or Cryptographic Signature Tampering detected
+  CHECK PASS Wazuh alert: forged readings from 10.255.255.141 (rule 100104)
+  $ for c in ssle-ingestion-p2 ssle-registry ssle-storage-r1; do echo "$c: $(incus exec $c -- iptables -S INPUT | grep -- '-s 10.255.255.141' | tr '\n' ' ')"; done
+  | ssle-ingestion-p2: -A INPUT -s 10.255.255.141/32 -j DROP
+  | ssle-registry: -A INPUT -s 10.255.255.141/32 -j DROP
+  | ssle-storage-r1: -A INPUT -s 10.255.255.141/32 -j DROP
+  CHECK PASS firewall-drop blocks 10.255.255.141 on the attacked member and on the other agents
+  $ incus exec wazuh-container -- tail -n +1 /var/ossec/logs/active-responses.log | grep 'mtd_rotate: rule=100104' | grep '10.255.255.141' | tail -n 1
+  | 2026/12/21 21:09:36 mtd_rotate: rule=100104 agent=ssle-ingestion-p2 srcip=10.255.255.141 -> HTTP 200 {"action":"ignored"}
+  CHECK PASS Wazuh's mtd-rotate active response called the controller
+  $ awk '$2 >= "ts=2026-12-21T21:09:25Z"' /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log | grep -E '^MTD_TRIGGER source=wazuh .*action=rotating|^MTD_ROTATION ' | cut -c1-200 | head -n 2
+  | MTD_ROTATION ts=2026-12-21T21:09:30Z seq=23 trigger=wazuh reason="rule 100104 on ssle-ingestion-p2 from 10.255.255.141" old=http://10.255.255.145:34580 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle
+  CHECK PASS The controller accepted the Wazuh trigger and rotated
+  CHECK PASS The attacked endpoint 10.255.255.145:34580 is no longer the active one
+
+--- B.6  Reactive rotation from a real flood, and from Alertmanager ---
+  # Prometheus (alert IngestionRequestFlood, through Alertmanager) and Wazuh (rules 100102 and
+  # 100106) both watch for floods. A real flood comes first; the cooldown of 15 s is waited out.
+  $ incus exec ssle-atk-flood -- attacker -mode flood -target http://10.255.255.93:33615 -concurrency 5 -delay 10 -duration 20 2>&1 | grep -E '^ +(Total Completed|Successful|Throttled|Forbidden|Failed)'
+  |   Total Completed Reqs:  35
+  |   Successful (2xx):      0 (0.0%)
+  |   Throttled (429):       0 (0.0%)
+  |   Forbidden/Blocked:     0 (0.0%)
+  |   Failed/Connection Err: 35 (100.0%)
+  CHECK FAIL Flood throttled with HTTP 429
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select((.rule.id == "100106" or .rule.id == "100102") and .data.srcip == "10.255.255.81") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 2
+  | (no output)
+  CHECK FAIL Wazuh alert: flood from 10.255.255.81 (rule 100102 or 100106)
+  $ for c in ssle-ingestion-p1 ssle-registry; do echo "$c: $(incus exec $c -- iptables -S INPUT | grep -- '-s 10.255.255.81' | tr '\n' ' ')"; done
+  | ssle-ingestion-p1: -A INPUT -s 10.255.255.81/32 -j DROP
+  | ssle-registry: -A INPUT -s 10.255.255.81/32 -j DROP
+  CHECK PASS firewall-drop blocks the flooder
+  $ awk '$2 >= "ts=2026-12-21T21:10:12Z"' /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log | grep -E '^MTD_TRIGGER .*action=rotating|^MTD_ROTATION ' | cut -c1-200 | head -n 2
+  | MTD_TRIGGER ts=2026-12-21T21:10:13Z source=wazuh reason="rule 100104 on ssle-ingestion-p1 from 10.255.255.81" action=rotating
+  | MTD_ROTATION ts=2026-12-21T21:10:14Z seq=24 trigger=wazuh reason="rule 100104 on ssle-ingestion-p1 from 10.255.255.81" old=http://10.255.255.93:33615 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-i
+  CHECK PASS A reactive trigger moved the gateway off the flooded endpoint
+  # Prometheus saw the same flood in the gateway's own counters. Its alert needs 10 s of sustained
+  # flooding ('for: 10s'), and Wazuh blocked the source sooner; the alert state is shown as it is.
+  $ curl -s -G http://10.255.255.13:9090/api/v1/query --data-urlencode 'query=sum by (instance) (increase(ingestion_requests_total{code="429"}[2m]))' | jq -c '.data.result[] | {instance: .metric.instance, throttled_last_2m: .value[1]}'
+  | {"instance":"10.255.255.145:34580","throttled_last_2m":"0"}
+  | {"instance":"10.255.255.145:57554","throttled_last_2m":"0"}
+  | {"instance":"10.255.255.93:33615","throttled_last_2m":"0"}
+  CHECK FAIL Prometheus counted the 429s of the flooded instance 10.255.255.93:33615
+  $ curl -s http://10.255.255.13:9090/api/v1/alerts | jq -c '.data.alerts[] | select(.labels.alertname == "IngestionRequestFlood") | {alert: .labels.alertname, instance: .labels.instance, state}'
+  | (no output)
+  # The Prometheus path: an IngestionRequestFlood alert for the current gateway is given to the
+  # deployed Alertmanager (amtool), which routes it to the controller's webhook with the token.
+  $ incus exec prometheus-container -- amtool --alertmanager.url=http://localhost:9093 alert add alertname=IngestionRequestFlood service=ingestion instance=10.255.255.45:49830 severity=critical mtd_trigger=true --annotation=summary='Request flood on the ingestion gateway 10.255.255.45:49830' --end=2026-12-21T21:12:08Z
+  | (no output)
+  $ incus exec prometheus-container -- amtool --alertmanager.url=http://localhost:9093 alert query alertname=IngestionRequestFlood
+  | Alertname              Starts At                Summary                                                     State
+  | IngestionRequestFlood  2026-12-21 21:12:08 UTC  Request flood on the ingestion gateway 10.255.255.45:49830  active
+  CHECK PASS Alertmanager holds the alert for 10.255.255.45:49830
+  # Waiting for Alertmanager to deliver it (group_wait 5 s)...
+  $ awk '$2 >= "ts=2026-12-21T21:11:23Z"' /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log | grep -E '^MTD_(TRIGGER source=prometheus|ROTATION .*trigger=prometheus)' | cut -c1-200 | head -n 2
+  | MTD_ROTATION ts=2026-12-21T21:11:28Z seq=26 trigger=prometheus reason="IngestionRequestFlood" old=http://10.255.255.45:49830 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p3.ingestion-7bf
+  CHECK PASS Alertmanager's webhook made the controller rotate (trigger=prometheus)
+  CHECK PASS The gateway moved away from 10.255.255.45:49830
+  # The controller's filters, called directly with the requests Alertmanager and Wazuh send:
+  $ curl -s -o /dev/null -w 'no token: HTTP %{http_code}\n' -X POST http://10.255.255.1:7070/rotate
+  | no token: HTTP 401
+  CHECK PASS The controller API requires its bearer token
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" -d @/tmp/ssle_deploy_demo/alert_stale.json http://10.255.255.1:7070/trigger/alertmanager
+  | {"action":"ignored"}
+  CHECK PASS Alert about a retired endpoint: ignored (the attacker is on a stale address)
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" -d '{"rule_id":"100105","agent_name":"ssle-ingestion-p2"}' http://10.255.255.1:7070/trigger/wazuh
+  | {"action":"ignored"}
+  CHECK PASS Wazuh rule 100105 (a single HTTP 429) is not a rotation trigger: ignored
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" -d '{"rule_id":"100100","agent_name":"ssle-ingestion-p2","srcip":"10.66.0.1"}' http://10.255.255.1:7070/trigger/wazuh
+  | {"action":"rotating"}
+  CHECK PASS Wazuh rule 100100 (Shellshock) on the active member ssle-ingestion-p2: rotating
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" -d '{"rule_id":"100100","agent_name":"ssle-ingestion-p2","srcip":"10.66.0.1"}' http://10.255.255.1:7070/trigger/wazuh
+  | {"action":"suppressed"}
+  CHECK PASS A second alert within the cooldown: suppressed
+
+--- B.7  Diversification of the pool: base images and builds ---
+  # The pool containers alternate base images (Ubuntu and Debian: different bash, glibc, OpenSSL)
+  # and each runs its own build of the gateway (randomized link order and padding), so an exploit
+  # tuned to one userland or one binary's memory layout does not carry over to the next member.
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3; do echo "$c $(incus exec $c -- sh -c '. /etc/os-release; echo $ID-$VERSION_ID') $(incus exec $c -- sha256sum /usr/local/bin/ingestion | cut -c1-16)"; done
+  | ssle-ingestion-p1 ubuntu-22.04 53a9a6dbcfaceede
+  | ssle-ingestion-p2 debian-12 8804ef979001eb7f
+  | ssle-ingestion-p3 ubuntu-22.04 6a501bf61170949d
+  CHECK PASS At least 2 different base images in the pool
+  CHECK PASS Every pool member runs a different binary
+  $ cut -d, -f1,2,9 bin/ingestion_variants/manifest.csv | column -t -s,
+  | member             variant    sha256
+  | ssle-ingestion-p1  v35a86dd3  53a9a6dbcfaceede62e4d843fb498e05887082158b43b72884c139c7e7077685
+  | ssle-ingestion-p2  v14c3332f  8804ef979001eb7f180050182f45afb714697364f17be213bab92366462fca61
+  | ssle-ingestion-p3  vc4520a91  6a501bf61170949d949ed3c88386f652cb5882a37fd61fb91e4d8a91e664712c
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/rotate | jq -c '.rotation | {trigger, old: .old.url, new: .new.url, new_member: .new.member, new_image: .new.image, new_variant: .new.variant, duration_ms}'
+  | {"trigger":"manual","old":"http://10.255.255.93:35443","new":"http://10.255.255.145:28070","new_member":"ssle-ingestion-p2","new_image":"debian-12","new_variant":"v14c3332f","duration_ms":420}
+  $ curl -s http://10.255.255.145:28070/health | jq -c '{build_variant, hmac_verification, shellshock_defense, rate_limit_enabled}'
+  | {"build_variant":"v14c3332f","hmac_verification":true,"shellshock_defense":true,"rate_limit_enabled":true}
+  CHECK PASS Rotation 1: the new instance runs variant v14c3332f
+  $ curl -s -X POST -H "Authorization: Bearer $MTD_TOKEN" http://10.255.255.1:7070/rotate | jq -c '.rotation | {trigger, old: .old.url, new: .new.url, new_member: .new.member, new_image: .new.image, new_variant: .new.variant, duration_ms}'
+  | {"trigger":"manual","old":"http://10.255.255.145:28070","new":"http://10.255.255.45:38287","new_member":"ssle-ingestion-p3","new_image":"ubuntu-22.04","new_variant":"vc4520a91","duration_ms":296}
+  $ curl -s http://10.255.255.45:38287/health | jq -c '{build_variant, hmac_verification, shellshock_defense, rate_limit_enabled}'
+  | {"build_variant":"vc4520a91","hmac_verification":true,"shellshock_defense":true,"rate_limit_enabled":true}
+  CHECK PASS Rotation 2: the new instance runs variant vc4520a91
+  $ ./bin/diversity_bench -mode analyze baseline/a=./bin/ingestion baseline/b=/tmp/ssle_deploy_demo/ingestion_copy variant/p1=bin/ingestion_variants/ingestion-ssle-ingestion-p1 variant/p2=bin/ingestion_variants/ingestion-ssle-ingestion-p2 variant/p3=bin/ingestion_variants/ingestion-ssle-ingestion-p3 2>/dev/null | jq -c '.by_kind | to_entries[] | {pair: .key, same_address: .value.same_address_mean, anywhere: .value.anywhere_mean}'
+  | {"pair":"baseline-baseline","same_address":1,"anywhere":1}
+  | {"pair":"baseline-variant","same_address":0,"anywhere":0.7687}
+  | {"pair":"variant-variant","same_address":0,"anywhere":0.7805}
+  CHECK PASS Identical builds share every gadget address; the deployed variants share almost none (< 5%)
+
+--- B.8  Rotation audit trail ---
+  # Every rotation (old endpoint, new endpoint, trigger, member, image, variant) and every trigger
+  # decision is logged on the host, and Wazuh reads it. Proactive rotations happen every 60 +/- 20 s.
+  $ awk '$2 >= "ts=2026-12-21T21:01:59Z"' /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log | grep -o 'trigger=[a-z]*' | sort | uniq -c
+  |       4 trigger=manual
+  |       8 trigger=proactive
+  |       1 trigger=prometheus
+  |       3 trigger=wazuh
+  CHECK PASS Rotations from the manual, Prometheus and Wazuh triggers are logged
+  $ awk '$2 >= "ts=2026-12-21T21:01:59Z"' /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log | grep '^MTD_ROTATION' | tail -n 2
+  | MTD_ROTATION ts=2026-12-21T21:11:50Z seq=28 trigger=manual reason="manual request" old=http://10.255.255.93:35443 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p1.ingestion-7fadddc4.ingestion new=http://10.255.255.145:28070 new_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-7a45ab71.ingestion duration_ms=420 attempts=1 new_image=debian-12 new_variant=v14c3332f
+  | MTD_ROTATION ts=2026-12-21T21:11:51Z seq=29 trigger=manual reason="manual request" old=http://10.255.255.145:28070 old_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-7a45ab71.ingestion new=http://10.255.255.45:38287 new_fqsn=pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p3.ingestion-190759c6.ingestion duration_ms=296 attempts=1 new_image=ubuntu-22.04 new_variant=vc4520a91
+  CHECK PASS Rotation lines name the old and new endpoints, image and variant
+
+==========================================================================================
+ PART C  Project 1 defenses still hold on the moving gateway, and Wazuh reacts
+==========================================================================================
+  # Each attack below comes from its own container: Wazuh blocks it afterwards on every agent.
+
+--- C.1  The gateway now ---
+  # Every rotated instance starts with the same hardening. The current endpoint is http://10.255.255.45:38287.
+  $ curl -s http://10.255.255.45:38287/health | jq -c '{build_variant, rate_limit_enabled, input_validation_enabled, shellshock_defense, hmac_verification}'
+  | {"build_variant":"vc4520a91","rate_limit_enabled":true,"input_validation_enabled":true,"shellshock_defense":true,"hmac_verification":true}
+  CHECK PASS Rotated instance reports every defense enabled
+
+--- C.2  Route and signal hijacking (MitM): tampering, replay, no signature ---
+  # Threat: an attacker on the path changes a reading, replays an old one, or sends its own.
+  # Defense: HMAC-SHA256 over timestamp and body, with a 10 s replay window. The tamper and
+  # replay attackers below hold a captured signed reading (they are given the key to make one).
+  $ incus exec ssle-atk-tamper --env HMAC_SECRET_KEY=$HMAC_SECRET_KEY -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.45:38287 --device demo-sensor --temp 21.0 --tamper-temp 99.9
+  | HTTP 401 {"error":"Cryptographic integrity verification failed: signature mismatch: payload modified in transit or invalid secret key"}
+  CHECK PASS Reading altered after signing: rejected (HTTP 401)
+  $ incus exec ssle-atk-replay --env HMAC_SECRET_KEY=$HMAC_SECRET_KEY -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.45:38287 --device demo-sensor --temp 21.0 --ts-offset -60
+  | HTTP 401 {"error":"Cryptographic integrity verification failed: timestamp drift exceeded (60.6s \u003e 10.0s): potential replay attack"}
+  CHECK PASS Replayed reading (signed 60 s ago): rejected (HTTP 401)
+  $ incus exec ssle-atk-unsigned -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.45:38287 --device demo-sensor --temp 21.0 --unsigned
+  | HTTP 401 {"error":"Cryptographic integrity verification failed: missing X-Signature-Timestamp header"}
+  CHECK PASS Unsigned reading: rejected (HTTP 401)
+  # Waiting for Wazuh's reaction (rule 100104 for each of the three addresses)...
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select(.rule.id == "100104" and (.data.srcip == "10.255.255.10" or .data.srcip == "10.255.255.23" or .data.srcip == "10.255.255.75")) | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 3
+  | 100104	11	ssle-ingestion-p3	10.255.255.10	SSLE SIEM Alert: Route/Signals Hijacking (MitM) or Cryptographic Signature Tampering detected
+  | 100104	11	ssle-ingestion-p3	10.255.255.75	SSLE SIEM Alert: Route/Signals Hijacking (MitM) or Cryptographic Signature Tampering detected
+  | 100104	11	ssle-ingestion-p3	10.255.255.23	SSLE SIEM Alert: Route/Signals Hijacking (MitM) or Cryptographic Signature Tampering detected
+  CHECK PASS Wazuh alert 100104 for the tamper, replay and unsigned attackers
+  $ incus exec ssle-atk-tamper -- python3 /usr/local/bin/demo_client.py --timeout 3 ingest --url http://10.255.255.45:38287 --unsigned; incus exec ssle-atk-tamper -- python3 /usr/local/bin/demo_client.py --timeout 3 lookup http://ssle-registry.incus:5050 /services --unsigned
+  | NO ANSWER (timed out)
+  | NO ANSWER (timed out)
+  CHECK PASS The tamper attacker is now cut off from the gateway and the registry (firewall-drop)
+
+--- C.3  Web exploitation: Shellshock (CVE-2014-6271) ---
+  # Threat: a Bash function definition in a header executes commands on a vulnerable CGI host.
+  # Defense: requests with the signature are dropped (403); Wazuh rule 100100 then triggers
+  # firewall-drop and a rotation.
+  $ incus exec ssle-atk-shellshock -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.45:38287 --device demo-sensor --temp 21.0 --unsigned --user-agent '() { :; }; /bin/cat /etc/passwd'
+  | HTTP 403 {"error":"Malicious payload detected: Shellshock attack blocked by application security filter"}
+  CHECK PASS Shellshock probe blocked (HTTP 403)
+  $ incus exec ssle-ingestion-p3 -- grep '() { :; };' /var/log/ssle/ingestion_access.log | tail -n 1
+  | 10.255.255.17 - - [21/Dec/2026:21:12:10 +0000] "POST /ingest HTTP/1.1" 403 97 "-" "() { :; }; /bin/cat /etc/passwd"
+  CHECK PASS The probe is in the access log that the agent of ssle-ingestion-p3 forwards
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -r 'fromjson? | select(.rule.id == "100100" and .data.srcip == "10.255.255.17") | [.rule.id, .rule.level, .agent.name, (.data.srcip // "-"), .rule.description[0:100]] | @tsv' | tail -n 1
+  | 100100	12	ssle-ingestion-p3	10.255.255.17	SSLE SIEM Alert: Shellshock (CVE-2014-6271) command injection attempt detected
+  CHECK PASS Wazuh alert: Shellshock from 10.255.255.17 (rule 100100, level 12)
+  $ incus exec ssle-ingestion-p3 -- grep '10.255.255.17' /var/ossec/logs/active-responses.log | tail -n 1 | cut -c1-220
+  | 2026/12/21 21:12:11 active-response/bin/firewall-drop: {"version":1,"origin":{"name":"node01","module":"wazuh-execd"},"command":"abort","parameters":{"extra_args":[],"alert":{"timestamp":"2026-12-21T21:12:11.515+0000","r
+  CHECK PASS The agent on ssle-ingestion-p3 ran firewall-drop for 10.255.255.17
+  $ for c in ssle-ingestion-p3 ssle-registry ssle-analytics; do echo "$c: $(incus exec $c -- iptables -S INPUT | grep -- '-s 10.255.255.17' | tr '\n' ' ')"; done
+  | ssle-ingestion-p3: -A INPUT -s 10.255.255.17/32 -j DROP
+  | ssle-registry: -A INPUT -s 10.255.255.17/32 -j DROP
+  | ssle-analytics: -A INPUT -s 10.255.255.17/32 -j DROP
+  CHECK PASS The Shellshock attacker is blocked on every agent shown
+
+--- C.4  Data poisoning: blocked devices and impossible values ---
+  # Threat: a device with a valid key (stolen or compromised) sends poisoned readings.
+  $ incus exec ssle-atk-scout --env HMAC_SECRET_KEY=$HMAC_SECRET_KEY -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.145:58695 --device malicious-bot-99 --temp 21.0
+  | HTTP 403 {"error":"Device 'malicious-bot-99' is blocked by security policy"}
+  CHECK PASS Signed reading from a blocklisted device: rejected (HTTP 403)
+  $ incus exec ssle-atk-scout --env HMAC_SECRET_KEY=$HMAC_SECRET_KEY -- python3 /usr/local/bin/demo_client.py ingest --url http://10.255.255.145:58695 --device demo-sensor --temp 999.9
+  | HTTP 422 {"error":"Temperature value 999.90 is out of physical plausible bounds [-50.0, 100.0]"}
+  CHECK PASS Signed out-of-bounds reading: rejected (HTTP 422)
+
+--- C.5  Denial of service: oversized payloads (the flood was scene B.6) ---
+  # Defense: request bodies are capped at 1 MB; the per-IP token bucket was shown in B.6.
+  $ incus exec ssle-atk-scout -- sh -c 'head -c 2000000 /dev/zero | tr "\0" A | curl -s -o /dev/null -w "HTTP %{http_code}\n" -X POST -H "Content-Type: application/json" --data-binary @- http://10.255.255.145:58695/ingest'
+  | HTTP 400
+  CHECK PASS 2 MB payload rejected before it is read (HTTP 400 or 413)
+
+==========================================================================================
+ PART D  Monitoring, SIEM and fault management
+==========================================================================================
+
+--- D.1  Prometheus ---
+  # Prometheus scrapes the replicas, the controller and the moving gateway (found through the
+  # controller's service discovery). Below: its targets, the rotation counters, and the alerts
+  # that fired during this run.
+  $ curl -s http://10.255.255.13:9090/api/v1/targets | jq -r '.data.activeTargets[] | select(.labels.job | test("bft_storage|mtd_controller|ingestion_mtd")) | [.labels.job, .labels.instance, .health] | @tsv' | column -t
+  | bft_storage     ssle-storage-r1.incus:5002  up
+  | bft_storage     ssle-storage-r2.incus:5002  up
+  | bft_storage     ssle-storage-r3.incus:5002  up
+  | bft_storage     ssle-storage-r4.incus:5002  up
+  | ingestion_mtd   10.255.255.45:38287         up
+  | mtd_controller  10.255.255.1:7070           up
+  CHECK PASS All 4 replicas and the controller are up in Prometheus
+  CHECK PASS Prometheus follows the moving gateway (ingestion_mtd target up)
+  $ curl -s -G http://10.255.255.13:9090/api/v1/query --data-urlencode 'query=mtd_rotations_total' | jq -r '.data.result[] | [.metric.trigger, .value[1]] | @tsv'
+  | initial	1
+  | manual	4
+  | proactive	20
+  | prometheus	1
+  | wazuh	4
+  CHECK PASS Prometheus has the Wazuh and Prometheus rotation counters
+  $ curl -s -G http://10.255.255.13:9090/api/v1/query --data-urlencode 'query=count by (alertname) (max_over_time(ALERTS{alertstate="firing"}[682s]))' | jq -r '.data.result[].metric.alertname' | sort
+  | BFTQuorumLost
+  | BFTReplicaDown
+  | BFTReplicaLagging
+  | BFTStateDivergence
+  | BFTViewChangeStorm
+  | BFTViewChangeStuck
+  | ElevatedErrorRate
+  | MTDReactiveRotationStorm
+  | VolumetricRequestSurge
+  CHECK FAIL Alerts fired during the run include BFTReplicaDown, BFTQuorumLost and BFTForgedMessages
+
+--- D.2  Wazuh: the alerts and active responses of this run ---
+  # Every alert the Wazuh manager raised since the demo started, one row per rule (count, level,
+  # last description). Decoy hits (1003xx) and BFT alerts (1002xx) only report; firewall-drop
+  # and mtd-rotate are bound to the Project 1 attack rules.
+  $ incus exec wazuh-container -- tail -n +2200 /var/ossec/logs/alerts/alerts.json | jq -R -n -r '[inputs | fromjson? | select(.rule.id | test("^100[1-3][0-9]{2}$"))] | group_by(.rule.id)[] | [.[0].rule.id, .[0].rule.level, length, .[-1].rule.description[0:90]] | @tsv'
+  | 100100	12	1	SSLE SIEM Alert: Shellshock (CVE-2014-6271) command injection attempt detected
+  | 100103	9	2	SSLE SIEM Alert: Unauthorized rogue service deregistration attempt blocked
+  | 100104	11	80	SSLE SIEM Alert: Route/Signals Hijacking (MitM) or Cryptographic Signature Tampering detec
+  | 100109	10	4	SSLE SIEM Alert: Unsigned or forged registry write for a protected service kind blocked (t
+  | 100110	6	3	SSLE SIEM Alert: Unsigned discovery of the moving ingestion gateway refused (reconnaissanc
+  | 100200	3	32	SSLE BFT: storage consensus event rejected_message
+  | 100201	12	24	SSLE SIEM Alert: Forged BFT consensus message impersonating replica r1 rejected by r4
+  | 100204	10	11	SSLE SIEM Alert: Faulty BFT replica [r2] returned a reply that disagrees with the quorum (
+  | 100205	12	5	SSLE SIEM Alert: BFT replica [r2] repeatedly returns divergent replies (persistently fault
+  | 100206	10	2	SSLE SIEM Alert: BFT replica r2 held a state that disagrees with a stable checkpoint (tamp
+  | 100207	7	25	SSLE BFT: replica r1 suspects primary r4 and starts a view change
+  | 100208	11	12	SSLE SIEM Alert: BFT view change storm on replica r4 (primaries keep failing or being repl
+  | 100209	12	16	SSLE SIEM Alert: BFT storage quorum unavailable, client ingestion got no f+1 matching repl
+  | 100210	10	32	SSLE SIEM Alert: Forged or unauthenticated BFT consensus message sent to a storage replica
+  | 100211	10	8	SSLE SIEM Alert: Forged BFT client request (write not signed by an authorized client) sent
+  | 100212	12	8	SSLE SIEM Alert: BFT consensus message from r4, which is not a member of the replica set
+  | 100214	3	45	SSLE BFT: replica r4 recovery or view progress (new_view)
+  | 100301	3	12	SSLE MTD: ingestion gateway moved to http://10.255.255.45:38287 (manual rotation, image ub
+  | 100302	7	5	SSLE SIEM Alert: Ingestion gateway moved from http://10.255.255.45:38287 to http://10.255.
+  | 100304	5	8	SSLE MTD: wazuh trigger suppressed (cooldown)
+  | 100305	10	1	SSLE SIEM Alert: MTD rotation storm attempt (triggers keep arriving during the cooldown)
+  | 100306	5	81	SSLE MTD: wazuh trigger ignored (rule_not_enabled); the attack targets a stale or inactive
+  | 100307	3	17	SSLE MTD: retired endpoint http://10.255.255.45:38287 on ssle-ingestion-p3 closed
+  | 100308	3	5	SSLE MTD: wazuh trigger accepted, rotating the ingestion gateway
+  | 100309	10	1	SSLE SIEM Alert: MTD controller API call without a valid token (/rotate), attempt to force
+  | 100310	5	65	SSLE MTD: 10.255.255.13 used retired endpoint http://10.255.255.145:28070 on ssle-ingestio
+  | 100311	10	2	SSLE SIEM Alert: 10.255.255.132 keeps attacking retired MTD endpoints (stale reconnaissanc
+  | 100312	3	41	SSLE MTD: decoy on retired endpoint http://10.255.255.45:38287 (MTD_DECOY_STARTED)
+  CHECK FAIL Alerts for Shellshock, MitM, flood, rogue registry, recon and forged BFT messages
+  CHECK PASS Alerts for the faulty replica, state repair, view changes, quorum loss, rotations, decoy hits
+  $ incus exec wazuh-container -- tail -n +1 /var/ossec/logs/active-responses.log | grep 'mtd_rotate:' | cut -c1-160 | tail -n 4
+  | 2026/12/21 21:11:59 mtd_rotate: rule=100104 agent=ssle-ingestion-p3 srcip=10.255.255.10 -> HTTP 200 {"action":"suppressed"}
+  | 2026/12/21 21:11:59 mtd_rotate: rule=100104 agent=ssle-ingestion-p3 srcip=10.255.255.75 -> HTTP 200 {"action":"suppressed"}
+  | 2026/12/21 21:12:00 mtd_rotate: rule=100104 agent=ssle-ingestion-p3 srcip=10.255.255.23 -> HTTP 200 {"action":"suppressed"}
+  | 2026/12/21 21:12:11 mtd_rotate: rule=100100 agent=ssle-ingestion-p3 srcip=10.255.255.17 -> HTTP 202 {"action":"rotating"}
+  CHECK PASS The manager's mtd-rotate response called the controller during this run
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3 ssle-registry ssle-storage-r1 ssle-storage-r2 ssle-storage-r3 ssle-storage-r4 ssle-analytics; do echo "$c $(incus exec $c -- grep -c 'firewall-drop' /var/ossec/logs/active-responses.log) firewall-drop runs, $(incus exec $c -- grep -Ec '10\.255\.255\.228|10\.255\.255\.132|10\.255\.255\.141|10\.255\.255\.10|10\.255\.255\.23|10\.255\.255\.75|10\.255\.255\.17|10\.255\.255\.81' /var/ossec/logs/active-responses.log) for the attackers"; done
+  | ssle-ingestion-p1 816 firewall-drop runs, 488 for the attackers
+  | ssle-ingestion-p2 816 firewall-drop runs, 488 for the attackers
+  | ssle-ingestion-p3 816 firewall-drop runs, 488 for the attackers
+  | ssle-registry 816 firewall-drop runs, 488 for the attackers
+  | ssle-storage-r1 816 firewall-drop runs, 488 for the attackers
+  | ssle-storage-r2 816 firewall-drop runs, 488 for the attackers
+  | ssle-storage-r3 816 firewall-drop runs, 488 for the attackers
+  | ssle-storage-r4 816 firewall-drop runs, 488 for the attackers
+  | ssle-analytics 816 firewall-drop runs, 488 for the attackers
+  CHECK PASS firewall-drop ran for the attackers on every agent
+
+--- D.3  FCAPS correlation ---
+  # The correlator joins metrics, access logs, BFT and MTD events and decoy hits into incidents:
+  # detect, isolate (registry localization), correlate, mitigate, post-mortem. The containers'
+  # logs are collected first.
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3; do incus exec $c -- cat /var/log/ssle/ingestion_access.log >> /tmp/ssle_deploy_demo/collected/ingestion_access.log; incus exec $c -- cat /var/log/ssle/mtd_decoy.log >> /tmp/ssle_deploy_demo/collected/mtd_decoy.log; done; for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3 ssle-storage-r1 ssle-storage-r2 ssle-storage-r3 ssle-storage-r4 ssle-analytics; do incus exec $c -- cat /var/log/ssle/bft_events.log >> /tmp/ssle_deploy_demo/collected/bft_events.log; done; for c in ssle-storage-r1 ssle-storage-r2 ssle-storage-r3 ssle-storage-r4; do incus exec $c -- cat /var/log/ssle/storage_access.log >> /tmp/ssle_deploy_demo/collected/storage_access.log; done; incus exec ssle-registry -- cat /var/log/ssle/registry_access.log > /tmp/ssle_deploy_demo/collected/registry_access.log; wc -l /tmp/ssle_deploy_demo/collected/*.log
+  |     180 /tmp/ssle_deploy_demo/collected/bft_events.log
+  |    2661 /tmp/ssle_deploy_demo/collected/ingestion_access.log
+  |     105 /tmp/ssle_deploy_demo/collected/mtd_decoy.log
+  |    1416 /tmp/ssle_deploy_demo/collected/registry_access.log
+  |   30143 /tmp/ssle_deploy_demo/collected/storage_access.log
+  |   34505 total
+  $ python3 scripts/fcaps_event_correlator.py --registry http://10.255.255.249:5050 --hmac-key $HMAC_SECRET_KEY --health-exp http://10.255.255.202:8000 --diag-exp http://10.255.255.202:8001 --access-log /tmp/ssle_deploy_demo/collected/ingestion_access.log --service ingestion --bft-replicas http://10.255.255.79:5002,http://10.255.255.252:5002,http://10.255.255.35:5002,http://10.255.255.109:5002 --bft-event-log /tmp/ssle_deploy_demo/collected/bft_events.log --storage-access-log /tmp/ssle_deploy_demo/collected/storage_access.log --mtd-controller http://10.255.255.1:7070 --mtd-token $MTD_TOKEN --mtd-event-log /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log --registry-access-log /tmp/ssle_deploy_demo/collected/registry_access.log --decoy-log /tmp/ssle_deploy_demo/collected/mtd_decoy.log --window-secs 691
+  | ================================================================================
+  |       SSLE FCAPS Fault Management & Event Correlation Engine (Guide 4/5)
+  | ================================================================================
+  | Target Service:     ingestion
+  | Service Registry:   http://10.255.255.249:5050
+  | Health Exporter:    http://10.255.255.202:8000
+  | Diagnostics Exp:    http://10.255.255.202:8001
+  | Access Log Path:    /tmp/ssle_deploy_demo/collected/ingestion_access.log
+  | BFT Replicas:       http://10.255.255.79:5002, http://10.255.255.252:5002, http://10.255.255.35:5002, http://10.255.255.109:5002
+  | BFT Event Logs:     /tmp/ssle_deploy_demo/collected/bft_events.log
+  | MTD Controller:     http://10.255.255.1:7070
+  | MTD Event Log:      /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log
+  | Correlation Window: last 691s
+  |
+  | [Stage 1: Detecting] Polling operational telemetry for metric anomalies...
+  |     BFT storage: n=4 f=1, 4 replicas reachable, events in window: divergent_reply=16, forged_message=24, new_view=11, read_failed=1, rejected_message=40, request_timeout=7, state_divergence=1, state_repair=1, state_transfer=3, view_adopted=1, view_change=37, view_change_timeout=23, write_failed=15
+  |     MTD gateway: controller reachable=True, endpoint age=18.8s, events in window: MTD_DECOY_STARTED=18, MTD_DECOY_STOPPED=13, MTD_RETIRED=18, MTD_ROTATION=18, MTD_TRIGGER_ignored=83, MTD_TRIGGER_rejected=1, MTD_TRIGGER_rotating=5, MTD_TRIGGER_suppressed=9
+  |     [!] Detected 1 active anomaly condition(s):
+  |         - TRAFFIC_SURGE: service_requests_per_second = 568.16 (threshold: > 30 req/s)
+  |
+  | [Stage 2: Diagnosing & Isolating] Narrowing scope via hierarchical location...
+  |     [*] Rapid Incident Localization succeeded:
+  |         - FQSN:           pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-3045a9cc.ingestion
+  |         - Physical Host:  vm-node-1
+  |         - Logical Env:    incus:ssle-ingestion-p2
+  |         - Admin Domain:   pt-aveiro/lab-ssle
+  |         - Endpoint URL:   http://10.255.255.145:58695
+  |         - Remediation:    To inspect container: incus exec ssle-ingestion-p2 -- journalctl -u 'ssle-ingestion*' -n 50
+  |     [!] Suspected Byzantine replica r2: FQSN pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica, container ssle-storage-r2
+  |     BFT fault threshold: 1 suspected faulty of n=4 (f=1) -> THRESHOLD_EXCEEDED_IN_WINDOW
+  |     MTD active endpoint: http://10.255.255.145:58695 on ssle-ingestion-p2
+  |
+  | [Stage 3: Correlating] Performing Root Cause Analysis across metrics & logs...
+  |     Root Cause Identified: EXPLOITATION_SHELLSHOCK
+  |     Threat Classification: Threat 1
+  |     Correlated SIEM Rule: Wazuh Rule 100100
+  |     Identified Source IP: 10.255.255.17
+  |     Security Events Found: 4
+  |     Correlated BFT / MTD incidents: 11
+  |         - BFT_QUORUM_LOSS (16 events): Beyond the fault threshold: more than f replicas faulty or unreachable
+  |         - BFT_BYZANTINE_REPLICA (18 events, r2): Fault 1: Byzantine replica (tolerated by BFT consensus)
+  |         - BFT_FORGED_CONSENSUS_MESSAGES (72 events, 10.255.255.228): Fault 1: forged consensus traffic (rejected by Ed25519 verification)
+  |         - ROGUE_REGISTRY_WRITE (6 events, 10.255.255.132): Fault 2: attempt to redirect the gateway or impersonate a replica in the registry
+  |         - MTD_ROTATION_STORM (9 events): Fault 2: alerts set off faster than the cooldown allows rotations
+  |         - MTD_UNAUTHORIZED_API_CALL (1 events, 10.255.255.1): Fault 2: controller API called without a valid token
+  |         - BFT_PRIMARY_FAILURE (37 events, r1, r3, r4): Fault 1: primary crash or silence (tolerated by view change)
+  |         - MTD_STALE_RECONNAISSANCE (69 events, 10.255.255.132, 10.255.255.141): Fault 2: retired endpoints still used (reconnaissance older than the last rotation)
+  |         - MTD_STALE_TARGET_ATTACK (82 events): Fault 2: attack still aimed at a retired endpoint (stale reconnaissance)
+  |         - REGISTRY_RECONNAISSANCE (3 events, 10.255.255.132): Fault 2: unsigned discovery of the concealed gateway
+  |         - MTD_REACTIVE_ROTATION (5 events): Fault 2: attack detected on the gateway, endpoint moved (MTD mitigation)
+  |
+  | [Stage 4: Resolution / Mitigation] Determining & executing remediation actions...
+  |     [ACTION] Wazuh Active Response: firewall-drop on IP 10.255.255.17 for 60s
+  |     [REQUIRED] BFT_QUORUM_LOSS -> RESTORE_QUORUM: Bring replicas back until at least 2f+1 are up; writes stall (504) until then, but nothing wrong is committed.
+  |     [AUTOMATIC] BFT_BYZANTINE_REPLICA -> BFT_OUTVOTED: Clients accept a result only with f+1 matching replies, so replica r2's values are never returned.
+  |     [AUTOMATIC] BFT_BYZANTINE_REPLICA -> BFT_STATE_REPAIR: A replica whose state disagrees with a stable checkpoint discards it and recovers by state transfer.
+  |     [RECOMMENDED] BFT_BYZANTINE_REPLICA -> REPLICA_REIMAGE: Treat ssle-storage-r2 as compromised: restore honest code and keys, then let it catch up by state transfer.
+  |     [AUTOMATIC] BFT_FORGED_CONSENSUS_MESSAGES -> SIGNATURE_VERIFICATION: Messages whose Ed25519 signature does not verify are dropped (HTTP 403).
+  |     [RECOMMENDED] BFT_FORGED_CONSENSUS_MESSAGES -> SOURCE_INVESTIGATION: Investigate or block 10.255.255.228; the rules are alert-only, so no firewall-drop is fired automatically.
+  |     [AUTOMATIC] ROGUE_REGISTRY_WRITE -> SIGNED_WRITES: The registry refused the unsigned or forged write (HTTP 403); the gateway entry was not moved.
+  |     [AUTOMATIC] MTD_ROTATION_STORM -> COOLDOWN: The reactive cooldown coalesced the triggers, bounding the availability cost.
+  |     [RECOMMENDED] MTD_ROTATION_STORM -> BLOCK_SOURCES: Block the IPs that keep setting off alerts (Wazuh firewall-drop) instead of rotating again.
+  |     [AUTOMATIC] MTD_UNAUTHORIZED_API_CALL -> TOKEN_CHECK: The controller refused the call (bearer token required).
+  |     [RECOMMENDED] MTD_UNAUTHORIZED_API_CALL -> SOURCE_INVESTIGATION: Investigate 10.255.255.1.
+  |     [AUTOMATIC] BFT_PRIMARY_FAILURE -> BFT_VIEW_CHANGE: Backups moved to a new view (new primary: r2, r3, r4).
+  |     [RECOMMENDED] BFT_PRIMARY_FAILURE -> CONTAINER_RESTART: Restart the failed primary (r1, r3, r4); it rejoins and catches up by state transfer.
+  |     [AUTOMATIC] MTD_STALE_RECONNAISSANCE -> DECOY_ANSWERED: The decoys answered 410 Gone: no request reached an ingestion instance, and legitimate sensors re-resolve after their first 410.
+  |     [AUTOMATIC] MTD_STALE_RECONNAISSANCE -> NO_ROTATION: Decoy hits are alert-only: they never trigger a rotation (no rotation storm) nor a firewall-drop (no blocked sensor).
+  |     [RECOMMENDED] MTD_STALE_RECONNAISSANCE -> SOURCE_INVESTIGATION: Investigate 10.255.255.132, 10.255.255.141 (stale reconnaissance used up to 244s after retirement).
+  |     [AUTOMATIC] MTD_STALE_TARGET_ATTACK -> TRIGGER_IGNORED: Alerts about retired endpoints do not cause rotations, so the attacker cannot force a rotation storm.
+  |     [AUTOMATIC] REGISTRY_RECONNAISSANCE -> CONCEALED_DISCOVERY: The registry refused the unsigned lookup (HTTP 403); the gateway address was not revealed.
+  |     [COMPLETED] MTD_REACTIVE_ROTATION -> MTD_ROTATION: Gateway moved from http://10.255.255.45:38287 to http://10.255.255.145:58695 (wazuh trigger); the attacker's reconnaissance is stale.
+  |
+  | [Stage 5: Post-Mortem & Recovery Verification] Validating baseline restoration...
+  |     [SUCCESS] BFT replicas: 4/4 up, views [9], executed sequence spread 0.
+  |     [SUCCESS] MTD: active endpoint http://10.255.255.145:58695 healthy=True, rotating on time=True.
+  |     [SUCCESS] Health probe confirmed service is UP (200 OK).
+  |     [SUCCESS] Incident Status: RESOLVED.
+  |
+  | ================================================================================
+  |                    FCAPS WORKFLOW COMPLETED SUCCESSFULLY
+  | ================================================================================
+  CHECK PASS Byzantine replica r2 identified and located
+  CHECK PASS Stale reconnaissance correlated with the decoy hits
+  CHECK PASS Post-mortem: replicas consistent and gateway healthy
+
+--- D.4  Decoy lifetime and the final state ---
+  # Decoys are short-lived (300 s on the deployment): afterwards the old endpoint is closed.
+  # Waiting until the first decoy (http://10.255.255.145:50930) expires (at most 114 s)...
+  $ curl -s -m 3 -o /dev/null -w 'HTTP %{http_code}\n' http://10.255.255.145:50930/health; grep 'MTD_DECOY_STOPPED .*url=http://10.255.255.145:50930 ' /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log
+  | HTTP 000
+  | MTD_DECOY_STOPPED ts=2026-12-21T21:13:39Z url=http://10.255.255.145:50930 member=ssle-ingestion-p2 service_id=ingestion-3371e1c1 reason=expired
+  CHECK PASS The first retired endpoint is closed after its decoy expired
+  # Finally: no deployment address was blocked by firewall-drop during the run (only attackers):
+  $ for c in ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3 ssle-registry ssle-storage-r1 ssle-storage-r2 ssle-storage-r3 ssle-storage-r4 ssle-analytics; do incus exec $c -- iptables -S INPUT | grep -- '-j DROP' | sed "s/^/$c: /"; done
+  | (no output)
+  CHECK PASS No deployment address (host, services, replicas) is blocked
+
+==========================================================================================
+ SUMMARY: 113 checks passed, 7 failed
+==========================================================================================
+  Part 0  The deployment (containers, discovery, telemetry)   14 passed    0 failed
+  Part A  BFT replicated storage                              33 passed    1 failed
+  Part B  Moving Target Defense                               41 passed    4 failed
+  Part C  Project 1 defenses and Wazuh's reaction             14 passed    0 failed
+  Part D  Prometheus, Wazuh and FCAPS                         11 passed    2 failed
+
+  Failed checks:
+  - Part A: r2 did equivocate as primary (its own log)
+  - Part B: Wazuh alert: 10.255.255.132 keeps using a retired endpoint (rule 100311)
+  - Part B: Flood throttled with HTTP 429
+  - Part B: Wazuh alert: flood from 10.255.255.81 (rule 100102 or 100106)
+  - Part B: Prometheus counted the 429s of the flooded instance 10.255.255.93:33615
+  - Part D: Alerts fired during the run include BFTReplicaDown, BFTQuorumLost and BFTForgedMessages
+  - Part D: Alerts for Shellshock, MitM, flood, rogue registry, recon and forged BFT messages
+  Elapsed: 703 s
+
+Keep the attacker containers for inspection? [y/N]
+n
+
+Restoring the deployment...
+  attacker containers deleted
+Done. Command outputs and collected logs are kept in /tmp/ssle_deploy_demo.
+
+┌──(kali㉿kali)-[~/Desktop/ssle]
+└─$

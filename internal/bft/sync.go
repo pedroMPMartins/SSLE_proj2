@@ -97,6 +97,7 @@ func (r *Replica) syncOnce() {
 		r.setStableLocked(best.Seq, best.StateDigest, best.Proof)
 	}
 	if len(executed) >= r.cfg.F+1 {
+		r.peersSynced = true
 		sort.Slice(executed, func(i, j int) bool { return executed[i] > executed[j] })
 		if e := executed[r.cfg.F]; e > r.peersExecuted {
 			r.peersExecuted = e

@@ -260,7 +260,8 @@ current_primary() {
 replicas_consistent() {
     local first="" idx st
     for idx in "$@"; do
-        st=$(curl -s -m 2 "${REPLICA_URLS[$idx]}/bft/status" | jq -r '"\(.last_executed):\(.view):\(.state_digest)"' 2>/dev/null)
+        # A replica in a view change still reports its old view and state: not consistent
+        st=$(curl -s -m 2 "${REPLICA_URLS[$idx]}/bft/status" | jq -r 'select(.in_view_change != true) | "\(.last_executed):\(.view):\(.state_digest)"' 2>/dev/null)
         if [ -z "$st" ] || [ "${st%%:*}" = "0" ]; then
             return 1
         fi
