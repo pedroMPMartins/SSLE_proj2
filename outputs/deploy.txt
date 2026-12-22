@@ -13,28 +13,28 @@
 ==> Compiling static Go binaries into ./bin/...
 ==> Building the diversified ingestion variants (local pool p1, p2, p3)...
 [WARNING] garble not used: garble is not on PATH (install it with: go install mvdan.cc/garble@<version matching your Go>). Building Go-native variants.
-[INFO] Variant v60e1b862 for p1: native, layout seed 95870342, strip true, noinline false, 4255 padding bytes (0.95 s)
-[INFO] Variant vde0a631c for p2: native, layout seed 98055895, strip false, noinline true, 7529 padding bytes (1.00 s)
-[INFO] Variant v53deb2f7 for p3: native, layout seed 145839827, strip true, noinline false, 14345 padding bytes (0.47 s)
+[INFO] Variant vb9ef565c for p1: native, layout seed 4067848, strip true, noinline false, 2481 padding bytes (0.99 s)
+[INFO] Variant v1706d5c5 for p2: native, layout seed 127046914, strip true, noinline true, 14471 padding bytes (0.90 s)
+[INFO] Variant v443c861e for p3: native, layout seed 119953729, strip false, noinline true, 2089 padding bytes (0.74 s)
 [INFO] Built 3 ingestion variants in /home/kali/Desktop/ssle/bin/ingestion_variants (manifest: /home/kali/Desktop/ssle/bin/ingestion_variants/manifest.csv)
 ==> Build complete:
 total 182M
--rwxrwxr-x 1 kali kali  16M Dec 22 12:14 analytics
--rwxrwxr-x 1 kali kali  15M Dec 22 12:14 attacker
--rwxrwxr-x 1 kali kali  15M Dec 22 12:14 bft_bench
--rwxrwxr-x 1 kali kali  11M Dec 22 12:14 bft_keygen
--rwxrwxr-x 1 kali kali 9.3M Dec 22 12:14 diagnostics_exporter
--rwxrwxr-x 1 kali kali 8.9M Dec 22 12:14 diversity_bench
--rwxrwxr-x 1 kali kali 9.2M Dec 22 12:14 health_exporter
--rwxrwxr-x 1 kali kali  15M Dec 22 12:14 ingestion
-drwxrwxr-x 2 kali kali 4.0K Dec 22 12:14 ingestion_variants
--rwxrwxr-x 1 kali kali  15M Dec 22 12:14 mtd_bench
--rwxrwxr-x 1 kali kali  16M Dec 22 12:14 mtd_controller
--rwxrwxr-x 1 kali kali 8.4M Dec 22 12:14 mtd_decoy
--rwxrwxr-x 1 kali kali 8.1M Dec 22 12:14 pushgateway_publisher
--rwxrwxr-x 1 kali kali  15M Dec 22 12:14 registry
--rwxrwxr-x 1 kali kali  16M Dec 22 12:14 storage
--rwxrwxr-x 1 kali kali 9.2M Dec 22 12:14 temperature
+-rwxrwxr-x 1 kali kali  16M Dec 22 12:46 analytics
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:46 attacker
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:46 bft_bench
+-rwxrwxr-x 1 kali kali  11M Dec 22 12:46 bft_keygen
+-rwxrwxr-x 1 kali kali 9.3M Dec 22 12:46 diagnostics_exporter
+-rwxrwxr-x 1 kali kali 8.9M Dec 22 12:47 diversity_bench
+-rwxrwxr-x 1 kali kali 9.2M Dec 22 12:46 health_exporter
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:46 ingestion
+drwxrwxr-x 2 kali kali 4.0K Dec 22 12:47 ingestion_variants
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:46 mtd_bench
+-rwxrwxr-x 1 kali kali  16M Dec 22 12:46 mtd_controller
+-rwxrwxr-x 1 kali kali 8.4M Dec 22 12:46 mtd_decoy
+-rwxrwxr-x 1 kali kali 8.1M Dec 22 12:46 pushgateway_publisher
+-rwxrwxr-x 1 kali kali  15M Dec 22 12:46 registry
+-rwxrwxr-x 1 kali kali  16M Dec 22 12:46 storage
+-rwxrwxr-x 1 kali kali 9.2M Dec 22 12:46 temperature
  [SUCCESS] All static Go binaries compiled successfully.
 
 ================================================================================
@@ -47,8 +47,8 @@ Generated BFT membership: n=4, f=1 (quorum 3, reply quorum 2)
   replica r3   http://ssle-storage-r3.incus:5002
   replica r4   http://ssle-storage-r4.incus:5002
   client  ingestion
-Config: /tmp/ssle_bft_keys_5YZ0Yh/bft_config.json
-Keys:   /tmp/ssle_bft_keys_5YZ0Yh/<id>.key
+Config: /tmp/ssle_bft_keys_10RZVL/bft_config.json
+Keys:   /tmp/ssle_bft_keys_10RZVL/<id>.key
  [SUCCESS] Generated static BFT membership and per-member Ed25519 keys.
 
 ================================================================================
@@ -63,13 +63,13 @@ Keys:   /tmp/ssle_bft_keys_5YZ0Yh/<id>.key
 
  [INFO] Diversified builds (random function layout, padding and flags; garble: auto) for ssle-ingestion-p1,ssle-ingestion-p2,ssle-ingestion-p3...
 [WARNING] garble not used: garble is not on PATH (install it with: go install mvdan.cc/garble@<version matching your Go>). Building Go-native variants.
-[INFO] Variant v50bc3115 for ssle-ingestion-p1: native, layout seed 238072242, strip false, noinline true, 16343 padding bytes (0.66 s)
-[INFO] Variant v4363d7fd for ssle-ingestion-p2: native, layout seed 145809797, strip true, noinline true, 12523 padding bytes (0.45 s)
-[INFO] Variant vdf8c4c03 for ssle-ingestion-p3: native, layout seed 31849089, strip true, noinline false, 5471 padding bytes (0.46 s)
+[INFO] Variant v655176a4 for ssle-ingestion-p1: native, layout seed 65375320, strip true, noinline true, 7241 padding bytes (0.48 s)
+[INFO] Variant v4e4f7c88 for ssle-ingestion-p2: native, layout seed 59290664, strip true, noinline false, 834 padding bytes (0.61 s)
+[INFO] Variant va5b726d3 for ssle-ingestion-p3: native, layout seed 162091415, strip false, noinline false, 12768 padding bytes (0.76 s)
 [INFO] Built 3 ingestion variants in /home/kali/Desktop/ssle/bin/ingestion_variants (manifest: /home/kali/Desktop/ssle/bin/ingestion_variants/manifest.csv)
-   ssle-ingestion-p1    variant v50bc3115  native         14.1 MiB  built in   0.66 s
-   ssle-ingestion-p2    variant v4363d7fd  native          9.9 MiB  built in   0.45 s
-   ssle-ingestion-p3    variant vdf8c4c03  native         10.1 MiB  built in   0.46 s
+   ssle-ingestion-p1    variant v655176a4  native          9.9 MiB  built in   0.48 s
+   ssle-ingestion-p2    variant v4e4f7c88  native         10.1 MiB  built in   0.61 s
+   ssle-ingestion-p3    variant va5b726d3  native         15.0 MiB  built in   0.76 s
  [SUCCESS] Ingestion variants ready in bin/ingestion_variants (manifest: bin/ingestion_variants/manifest.csv).
 
 ================================================================================
@@ -125,11 +125,11 @@ Launching ssle-exporter
  [INFO] Pushing binary 'storage' -> ssle-storage-r2...
  [INFO] Pushing binary 'storage' -> ssle-storage-r3...
  [INFO] Pushing binary 'storage' -> ssle-storage-r4...
- [INFO] Pushing ingestion variant v50bc3115 -> ssle-ingestion-p1...
+ [INFO] Pushing ingestion variant v655176a4 -> ssle-ingestion-p1...
  [INFO] Pushing binary 'mtd_decoy' -> ssle-ingestion-p1 (decoys on retired endpoints)...
- [INFO] Pushing ingestion variant v4363d7fd -> ssle-ingestion-p2...
+ [INFO] Pushing ingestion variant v4e4f7c88 -> ssle-ingestion-p2...
  [INFO] Pushing binary 'mtd_decoy' -> ssle-ingestion-p2 (decoys on retired endpoints)...
- [INFO] Pushing ingestion variant vdf8c4c03 -> ssle-ingestion-p3...
+ [INFO] Pushing ingestion variant va5b726d3 -> ssle-ingestion-p3...
  [INFO] Pushing binary 'mtd_decoy' -> ssle-ingestion-p3 (decoys on retired endpoints)...
  [INFO] Pushing binary 'analytics' -> ssle-analytics...
  [INFO] Pushing binary 'temperature' -> ssle-temperature...
@@ -166,8 +166,8 @@ Created symlink /etc/systemd/system/multi-user.target.wants/ssle-diagnostics-exp
   Step 5b: Starting the MTD Controller (pool: ssle-ingestion-p1 ssle-ingestion-p2 ssle-ingestion-p3)
 ================================================================================
 
- [INFO] Registry at 10.255.255.75:5050, controller API at http://10.255.255.1:7070
- [SUCCESS] MTD controller running (PID 8580); active ingestion endpoint: http://10.255.255.86:28560
+ [INFO] Registry at 10.255.255.22:5050, controller API at http://10.255.255.1:7070
+ [SUCCESS] MTD controller running (PID 133462); active ingestion endpoint: http://10.255.255.139:20118
 
 ================================================================================
   Step 6: Deploying Prometheus Monitoring Server
@@ -177,8 +177,8 @@ Created symlink /etc/systemd/system/multi-user.target.wants/ssle-diagnostics-exp
 Launching prometheus-container
  [INFO] Checking Prometheus installation inside prometheus-container...
  [INFO] Installing prometheus package...
-Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
 Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
 Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
@@ -189,7 +189,7 @@ Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [
 Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
 Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
 Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 4s (5189 kB/s)
+Fetched 20.6 MB in 6s (3548 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -239,7 +239,7 @@ Get:26 http://archive.ubuntu.com/ubuntu jammy/universe amd64 moreutils amd64 0.6
 Get:27 http://archive.ubuntu.com/ubuntu jammy/universe amd64 node-jquery all 3.6.0+dfsg+~3.5.13-1 [160 kB]
 Get:28 http://archive.ubuntu.com/ubuntu jammy/universe amd64 prometheus-node-exporter-collectors all 0+git20211024.8eeeffb-1 [27.1 kB]
 Get:29 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 smartmontools amd64 7.2-1ubuntu0.1 [583 kB]
-Fetched 34.2 MB in 1s (40.8 MB/s)
+Fetched 34.2 MB in 2s (22.6 MB/s)
 Selecting previously unselected package perl-modules-5.34.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-perl-modules-5.34_5.34.0-3ubuntu1.13_all.deb ...
@@ -377,7 +377,7 @@ The following NEW packages will be installed:
 Need to get 9689 kB of archives.
 After this operation, 34.1 MB of additional disk space will be used.
 Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 prometheus-alertmanager amd64 0.23.0-4ubuntu0.3 [9689 kB]
-Fetched 9689 kB in 0s (20.1 MB/s)
+Fetched 9689 kB in 1s (16.4 MB/s)
 Selecting previously unselected package prometheus-alertmanager.
 (Reading database ... 19802 files and directories currently installed.)
 Preparing to unpack .../prometheus-alertmanager_0.23.0-4ubuntu0.3_amd64.deb ...
@@ -407,7 +407,7 @@ Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [
 Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
 Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
 Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 4s (5216 kB/s)
+Fetched 20.6 MB in 9s (2411 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -441,7 +441,7 @@ Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:15 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 2479 kB in 0s (5738 kB/s)
+Fetched 2479 kB in 1s (2212 kB/s)
 Selecting previously unselected package apt-transport-https.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
@@ -524,7 +524,7 @@ Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
 Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Fetched 74.8 kB in 1s (130 kB/s)
+Fetched 74.8 kB in 1s (102 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -538,7 +538,7 @@ The following NEW packages will be installed:
 Need to get 639 MB of archives.
 After this operation, 1242 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-manager amd64 4.14.12-1 [639 MB]
-Fetched 639 MB in 8s (77.0 MB/s)
+Fetched 639 MB in 9s (73.5 MB/s)
 Selecting previously unselected package wazuh-manager.
 (Reading database ... 16718 files and directories currently installed.)
 Preparing to unpack .../wazuh-manager_4.14.12-1_amd64.deb ...
@@ -552,7 +552,7 @@ Device mtd-events added to wazuh-container
  [INFO] Compiling CDB reputation list with wazuh-makelists...
  [INFO] Setting Wazuh ownership and file permissions...
  [INFO] Testing Wazuh Manager configuration (/var/ossec/bin/wazuh-analysisd -t)...
-2026/12/22 17:18:07 wazuh-analysisd: INFO: Rule tree threshold 'analysisd.rule_tree_memory_warning' set to 16777216 nodes: 25% of 2048 MiB of cgroup memory, 32 bytes per node.
+2026/12/22 17:52:13 wazuh-analysisd: INFO: Rule tree threshold 'analysisd.rule_tree_memory_warning' set to 16777216 nodes: 25% of 2048 MiB of cgroup memory, 32 bytes per node.
  [INFO] Restarting wazuh-manager...
  [SUCCESS] Wazuh SIEM Manager deployed and active.
  [INFO] Verifying the custom decoders and rules with wazuh-logtest (monitoring/wazuh/rule_samples.txt)...
@@ -563,11 +563,11 @@ Device mtd-events added to wazuh-container
   Step 8: Deploying Wazuh Agents & Kernel Firewalls (iptables) across All Core Microservices
 ================================================================================
 
- [INFO] Detected Wazuh Manager address: 10.255.255.2
+ [INFO] Detected Wazuh Manager address: 10.255.255.72
  [INFO] Hardening container 'ssle-ingestion-p1' (iptables firewall + wazuh-agent + ingestion_access.log)...
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
 Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
 Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
@@ -577,7 +577,7 @@ Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [13
 Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
 Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
 Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 20.6 MB in 6s (3552 kB/s)
+Fetched 20.6 MB in 5s (4181 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -617,7 +617,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (3913 kB/s)
+Fetched 3080 kB in 0s (6699 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -722,11 +722,11 @@ gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wa
 gpg: Total number processed: 1
 gpg:               imported: 1
 Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Fetched 74.8 kB in 1s (101 kB/s)
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:3 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
+Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Hit:5 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Fetched 74.8 kB in 1s (136 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -737,7 +737,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (15.1 MB/s)
+Fetched 13.7 MB in 0s (46.8 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -753,7 +753,7 @@ Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
 Get:4 http://deb.debian.org/debian-security bookworm-security/main amd64 Packages [385 kB]
 Get:5 http://deb.debian.org/debian-security bookworm-security/main Translation-en [241 kB]
-Fetched 717 kB in 1s (1058 kB/s)
+Fetched 717 kB in 1s (1022 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -988,10 +988,10 @@ gpg: Total number processed: 1
 gpg:               imported: 1
 Hit:1 http://deb.debian.org/debian bookworm InRelease
 Hit:2 http://deb.debian.org/debian bookworm-updates InRelease
-Get:3 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:4 http://deb.debian.org/debian-security bookworm-security InRelease
+Hit:3 http://deb.debian.org/debian-security bookworm-security InRelease
+Get:4 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
 Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 0s (156 kB/s)
+Fetched 74.8 kB in 1s (132 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1002,7 +1002,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 0s (49.1 MB/s)
+Fetched 13.7 MB in 0s (47.8 MB/s)
 debconf: delaying package configuration, since apt-utils is not installed
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 13988 files and directories currently installed.)
@@ -1014,18 +1014,18 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
  [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-ingestion-p2' forwarding /var/log/ssle/ingestion_access.log and bft_events.log.
  [INFO] Hardening container 'ssle-ingestion-p3' (iptables firewall + wazuh-agent + ingestion_access.log)...
 Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Get:10 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
 Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
 Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 20.6 MB in 4s (4614 kB/s)
+Fetched 20.6 MB in 7s (2956 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1065,7 +1065,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (4031 kB/s)
+Fetched 3080 kB in 1s (3116 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1173,8 +1173,8 @@ Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
 Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
 Hit:3 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (95.3 kB/s)
+Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Fetched 75.3 kB in 1s (54.4 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1185,7 +1185,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 0s (29.7 MB/s)
+Fetched 13.7 MB in 2s (7185 kB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1200,15 +1200,15 @@ Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:2 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:3 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
 Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
-Get:8 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
-Get:9 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
-Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
-Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 8s (2662 kB/s)
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:7 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Fetched 20.6 MB in 5s (4125 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1248,7 +1248,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 2s (1936 kB/s)
+Fetched 3080 kB in 0s (6204 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1352,12 +1352,12 @@ gpg: /root/.gnupg/trustdb.gpg: trustdb created
 gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
 gpg: Total number processed: 1
 gpg:               imported: 1
-Hit:1 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
 Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:3 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:3 http://security.ubuntu.com/ubuntu jammy-security InRelease
 Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (71.1 kB/s)
+Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Fetched 75.3 kB in 1s (116 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1368,7 +1368,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 2s (7723 kB/s)
+Fetched 13.7 MB in 0s (41.8 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1379,19 +1379,19 @@ Setting up wazuh-agent (4.14.12-1) ...
 Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
  [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-registry' forwarding /var/log/ssle/registry_access.log.
  [INFO] Hardening container 'ssle-storage-r1' (iptables firewall + wazuh-agent + storage_access.log)...
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
 Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
 Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
-Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:5 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
 Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
 Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
 Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
 Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
 Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
 Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 7s (2915 kB/s)
+Fetched 20.6 MB in 5s (4035 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1431,7 +1431,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 0s (6668 kB/s)
+Fetched 3080 kB in 1s (5975 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -1537,10 +1537,10 @@ gpg: Total number processed: 1
 gpg:               imported: 1
 Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
 Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
-Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (109 kB/s)
+Get:3 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Hit:4 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Fetched 75.3 kB in 1s (95.5 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1551,7 +1551,7 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 0s (41.3 MB/s)
+Fetched 13.7 MB in 0s (45.9 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -1574,7 +1574,7 @@ Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [
 Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
 Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
 Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 5s (3925 kB/s)
+Fetched 20.6 MB in 5s (3965 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -1614,556 +1614,7 @@ Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server 
 Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
 Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
 Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (2634 kB/s)
-Selecting previously unselected package libip6tc2:amd64.
-(Reading database ... 16499 files and directories currently installed.)
-Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
-Unpacking libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
-Selecting previously unselected package libnfnetlink0:amd64.
-Preparing to unpack .../01-libnfnetlink0_1.0.1-3build3_amd64.deb ...
-Unpacking libnfnetlink0:amd64 (1.0.1-3build3) ...
-Selecting previously unselected package libnetfilter-conntrack3:amd64.
-Preparing to unpack .../02-libnetfilter-conntrack3_1.0.9-1_amd64.deb ...
-Unpacking libnetfilter-conntrack3:amd64 (1.0.9-1) ...
-Selecting previously unselected package libnftnl11:amd64.
-Preparing to unpack .../03-libnftnl11_1.2.1-1build1_amd64.deb ...
-Unpacking libnftnl11:amd64 (1.2.1-1build1) ...
-Selecting previously unselected package iptables.
-Preparing to unpack .../04-iptables_1.8.7-1ubuntu5.2_amd64.deb ...
-Unpacking iptables (1.8.7-1ubuntu5.2) ...
-Selecting previously unselected package apt-transport-https.
-Preparing to unpack .../05-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
-Unpacking apt-transport-https (2.4.15ubuntu0.1) ...
-Selecting previously unselected package libassuan0:amd64.
-Preparing to unpack .../06-libassuan0_2.5.5-1build1_amd64.deb ...
-Unpacking libassuan0:amd64 (2.5.5-1build1) ...
-Selecting previously unselected package gpgconf.
-Preparing to unpack .../07-gpgconf_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpgconf (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package libksba8:amd64.
-Preparing to unpack .../08-libksba8_1.6.0-2ubuntu0.2_amd64.deb ...
-Unpacking libksba8:amd64 (1.6.0-2ubuntu0.2) ...
-Selecting previously unselected package libnpth0:amd64.
-Preparing to unpack .../09-libnpth0_1.6-3build2_amd64.deb ...
-Unpacking libnpth0:amd64 (1.6-3build2) ...
-Selecting previously unselected package dirmngr.
-Preparing to unpack .../10-dirmngr_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking dirmngr (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg-l10n.
-Preparing to unpack .../11-gnupg-l10n_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg-l10n (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg-utils.
-Preparing to unpack .../12-gnupg-utils_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gnupg-utils (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg.
-Preparing to unpack .../13-gpg_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package pinentry-curses.
-Preparing to unpack .../14-pinentry-curses_1.1.1-1build2_amd64.deb ...
-Unpacking pinentry-curses (1.1.1-1build2) ...
-Selecting previously unselected package gpg-agent.
-Preparing to unpack .../15-gpg-agent_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-agent (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg-wks-client.
-Preparing to unpack .../16-gpg-wks-client_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-wks-client (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg-wks-server.
-Preparing to unpack .../17-gpg-wks-server_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-wks-server (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpgsm.
-Preparing to unpack .../18-gpgsm_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpgsm (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg.
-Preparing to unpack .../19-gnupg_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg2.
-Preparing to unpack .../20-gnupg2_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg2 (2.2.27-3ubuntu2.5) ...
-Setting up libksba8:amd64 (1.6.0-2ubuntu0.2) ...
-Setting up apt-transport-https (2.4.15ubuntu0.1) ...
-Setting up libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
-Setting up libnftnl11:amd64 (1.2.1-1build1) ...
-Setting up libnpth0:amd64 (1.6-3build2) ...
-Setting up libassuan0:amd64 (2.5.5-1build1) ...
-Setting up gnupg-l10n (2.2.27-3ubuntu2.5) ...
-Setting up libnfnetlink0:amd64 (1.0.1-3build3) ...
-Setting up gpgconf (2.2.27-3ubuntu2.5) ...
-Setting up gpg (2.2.27-3ubuntu2.5) ...
-Setting up gnupg-utils (2.2.27-3ubuntu2.5) ...
-Setting up pinentry-curses (1.1.1-1build2) ...
-Setting up gpg-agent (2.2.27-3ubuntu2.5) ...
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-browser.socket → /usr/lib/systemd/user/gpg-agent-browser.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-extra.socket → /usr/lib/systemd/user/gpg-agent-extra.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-ssh.socket → /usr/lib/systemd/user/gpg-agent-ssh.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent.socket → /usr/lib/systemd/user/gpg-agent.socket.
-Setting up gpgsm (2.2.27-3ubuntu2.5) ...
-Setting up dirmngr (2.2.27-3ubuntu2.5) ...
-Created symlink /etc/systemd/user/sockets.target.wants/dirmngr.socket → /usr/lib/systemd/user/dirmngr.socket.
-Setting up gpg-wks-server (2.2.27-3ubuntu2.5) ...
-Setting up libnetfilter-conntrack3:amd64 (1.0.9-1) ...
-Setting up gpg-wks-client (2.2.27-3ubuntu2.5) ...
-Setting up iptables (1.8.7-1ubuntu5.2) ...
-update-alternatives: using /usr/sbin/iptables-legacy to provide /usr/sbin/iptables (iptables) in auto mode
-update-alternatives: using /usr/sbin/ip6tables-legacy to provide /usr/sbin/ip6tables (ip6tables) in auto mode
-update-alternatives: using /usr/sbin/iptables-nft to provide /usr/sbin/iptables (iptables) in auto mode
-update-alternatives: using /usr/sbin/ip6tables-nft to provide /usr/sbin/ip6tables (ip6tables) in auto mode
-update-alternatives: using /usr/sbin/arptables-nft to provide /usr/sbin/arptables (arptables) in auto mode
-update-alternatives: using /usr/sbin/ebtables-nft to provide /usr/sbin/ebtables (ebtables) in auto mode
-Setting up gnupg (2.2.27-3ubuntu2.5) ...
-Setting up gnupg2 (2.2.27-3ubuntu2.5) ...
-Processing triggers for libc-bin (2.35-0ubuntu3.19) ...
-gpg: keyring '/usr/share/keyrings/wazuh.gpg' created
-gpg: directory '/root/.gnupg' created
-gpg: /root/.gnupg/trustdb.gpg: trustdb created
-gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
-gpg: Total number processed: 1
-gpg:               imported: 1
-Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Fetched 74.8 kB in 1s (102 kB/s)
-Reading package lists... Done
-Reading package lists... Done
-Building dependency tree... Done
-Reading state information... Done
-The following NEW packages will be installed:
-  wazuh-agent
-0 upgraded, 1 newly installed, 0 to remove and 4 not upgraded.
-Need to get 13.7 MB of archives.
-After this operation, 49.6 MB of additional disk space will be used.
-Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 0s (45.8 MB/s)
-Preconfiguring packages ...
-Selecting previously unselected package wazuh-agent.
-(Reading database ... 16989 files and directories currently installed.)
-Preparing to unpack .../wazuh-agent_4.14.12-1_amd64.deb ...
-Unpacking wazuh-agent (4.14.12-1) ...
-Setting up wazuh-agent (4.14.12-1) ...
- [INFO] Configuring access log (and BFT event log) ingestion for ssle-storage-r2 in ossec.conf...
-Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
- [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r2' forwarding /var/log/ssle/storage_access.log and bft_events.log.
- [INFO] Hardening container 'ssle-storage-r3' (iptables firewall + wazuh-agent + storage_access.log)...
-Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
-Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Get:11 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
-Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Fetched 20.6 MB in 5s (4183 kB/s)
-Reading package lists... Done
-Reading package lists... Done
-Building dependency tree... Done
-Reading state information... Done
-lsb-release is already the newest version (11.1.0ubuntu4).
-curl is already the newest version (7.81.0-1ubuntu1.32).
-python3 is already the newest version (3.10.6-1~22.04.1).
-The following additional packages will be installed:
-  dirmngr gnupg gnupg-l10n gnupg-utils gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm libassuan0 libip6tc2 libksba8
-  libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
-Suggested packages:
-  dbus-user-session pinentry-gnome3 tor parcimonie xloadimage scdaemon firewalld nftables pinentry-doc
-The following NEW packages will be installed:
-  apt-transport-https dirmngr gnupg gnupg-l10n gnupg-utils gnupg2 gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm iptables
-  libassuan0 libip6tc2 libksba8 libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
-0 upgraded, 21 newly installed, 0 to remove and 4 not upgraded.
-Need to get 3080 kB of archives.
-After this operation, 9475 kB of additional disk space will be used.
-Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libip6tc2 amd64 1.8.7-1ubuntu5.2 [20.3 kB]
-Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnfnetlink0 amd64 1.0.1-3build3 [14.6 kB]
-Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnetfilter-conntrack3 amd64 1.0.9-1 [45.3 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnftnl11 amd64 1.2.1-1build1 [65.5 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 iptables amd64 1.8.7-1ubuntu5.2 [455 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 apt-transport-https all 2.4.15ubuntu0.1 [163 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy/main amd64 libassuan0 amd64 2.5.5-1build1 [38.2 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgconf amd64 2.2.27-3ubuntu2.5 [94.3 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libksba8 amd64 1.6.0-2ubuntu0.2 [119 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnpth0 amd64 1.6-3build2 [8664 B]
-Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 dirmngr amd64 2.2.27-3ubuntu2.5 [293 kB]
-Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-l10n all 2.2.27-3ubuntu2.5 [54.5 kB]
-Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-utils amd64 2.2.27-3ubuntu2.5 [309 kB]
-Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg amd64 2.2.27-3ubuntu2.5 [519 kB]
-Get:15 http://archive.ubuntu.com/ubuntu jammy/main amd64 pinentry-curses amd64 1.1.1-1build2 [34.4 kB]
-Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-agent amd64 2.2.27-3ubuntu2.5 [209 kB]
-Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-client amd64 2.2.27-3ubuntu2.5 [62.7 kB]
-Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server amd64 2.2.27-3ubuntu2.5 [57.6 kB]
-Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
-Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
-Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (2297 kB/s)
-Selecting previously unselected package libip6tc2:amd64.
-(Reading database ... 16499 files and directories currently installed.)
-Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
-Unpacking libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
-Selecting previously unselected package libnfnetlink0:amd64.
-Preparing to unpack .../01-libnfnetlink0_1.0.1-3build3_amd64.deb ...
-Unpacking libnfnetlink0:amd64 (1.0.1-3build3) ...
-Selecting previously unselected package libnetfilter-conntrack3:amd64.
-Preparing to unpack .../02-libnetfilter-conntrack3_1.0.9-1_amd64.deb ...
-Unpacking libnetfilter-conntrack3:amd64 (1.0.9-1) ...
-Selecting previously unselected package libnftnl11:amd64.
-Preparing to unpack .../03-libnftnl11_1.2.1-1build1_amd64.deb ...
-Unpacking libnftnl11:amd64 (1.2.1-1build1) ...
-Selecting previously unselected package iptables.
-Preparing to unpack .../04-iptables_1.8.7-1ubuntu5.2_amd64.deb ...
-Unpacking iptables (1.8.7-1ubuntu5.2) ...
-Selecting previously unselected package apt-transport-https.
-Preparing to unpack .../05-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
-Unpacking apt-transport-https (2.4.15ubuntu0.1) ...
-Selecting previously unselected package libassuan0:amd64.
-Preparing to unpack .../06-libassuan0_2.5.5-1build1_amd64.deb ...
-Unpacking libassuan0:amd64 (2.5.5-1build1) ...
-Selecting previously unselected package gpgconf.
-Preparing to unpack .../07-gpgconf_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpgconf (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package libksba8:amd64.
-Preparing to unpack .../08-libksba8_1.6.0-2ubuntu0.2_amd64.deb ...
-Unpacking libksba8:amd64 (1.6.0-2ubuntu0.2) ...
-Selecting previously unselected package libnpth0:amd64.
-Preparing to unpack .../09-libnpth0_1.6-3build2_amd64.deb ...
-Unpacking libnpth0:amd64 (1.6-3build2) ...
-Selecting previously unselected package dirmngr.
-Preparing to unpack .../10-dirmngr_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking dirmngr (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg-l10n.
-Preparing to unpack .../11-gnupg-l10n_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg-l10n (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg-utils.
-Preparing to unpack .../12-gnupg-utils_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gnupg-utils (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg.
-Preparing to unpack .../13-gpg_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package pinentry-curses.
-Preparing to unpack .../14-pinentry-curses_1.1.1-1build2_amd64.deb ...
-Unpacking pinentry-curses (1.1.1-1build2) ...
-Selecting previously unselected package gpg-agent.
-Preparing to unpack .../15-gpg-agent_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-agent (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg-wks-client.
-Preparing to unpack .../16-gpg-wks-client_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-wks-client (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg-wks-server.
-Preparing to unpack .../17-gpg-wks-server_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-wks-server (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpgsm.
-Preparing to unpack .../18-gpgsm_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpgsm (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg.
-Preparing to unpack .../19-gnupg_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg2.
-Preparing to unpack .../20-gnupg2_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg2 (2.2.27-3ubuntu2.5) ...
-Setting up libksba8:amd64 (1.6.0-2ubuntu0.2) ...
-Setting up apt-transport-https (2.4.15ubuntu0.1) ...
-Setting up libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
-Setting up libnftnl11:amd64 (1.2.1-1build1) ...
-Setting up libnpth0:amd64 (1.6-3build2) ...
-Setting up libassuan0:amd64 (2.5.5-1build1) ...
-Setting up gnupg-l10n (2.2.27-3ubuntu2.5) ...
-Setting up libnfnetlink0:amd64 (1.0.1-3build3) ...
-Setting up gpgconf (2.2.27-3ubuntu2.5) ...
-Setting up gpg (2.2.27-3ubuntu2.5) ...
-Setting up gnupg-utils (2.2.27-3ubuntu2.5) ...
-Setting up pinentry-curses (1.1.1-1build2) ...
-Setting up gpg-agent (2.2.27-3ubuntu2.5) ...
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-browser.socket → /usr/lib/systemd/user/gpg-agent-browser.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-extra.socket → /usr/lib/systemd/user/gpg-agent-extra.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-ssh.socket → /usr/lib/systemd/user/gpg-agent-ssh.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent.socket → /usr/lib/systemd/user/gpg-agent.socket.
-Setting up gpgsm (2.2.27-3ubuntu2.5) ...
-Setting up dirmngr (2.2.27-3ubuntu2.5) ...
-Created symlink /etc/systemd/user/sockets.target.wants/dirmngr.socket → /usr/lib/systemd/user/dirmngr.socket.
-Setting up gpg-wks-server (2.2.27-3ubuntu2.5) ...
-Setting up libnetfilter-conntrack3:amd64 (1.0.9-1) ...
-Setting up gpg-wks-client (2.2.27-3ubuntu2.5) ...
-Setting up iptables (1.8.7-1ubuntu5.2) ...
-update-alternatives: using /usr/sbin/iptables-legacy to provide /usr/sbin/iptables (iptables) in auto mode
-update-alternatives: using /usr/sbin/ip6tables-legacy to provide /usr/sbin/ip6tables (ip6tables) in auto mode
-update-alternatives: using /usr/sbin/iptables-nft to provide /usr/sbin/iptables (iptables) in auto mode
-update-alternatives: using /usr/sbin/ip6tables-nft to provide /usr/sbin/ip6tables (ip6tables) in auto mode
-update-alternatives: using /usr/sbin/arptables-nft to provide /usr/sbin/arptables (arptables) in auto mode
-update-alternatives: using /usr/sbin/ebtables-nft to provide /usr/sbin/ebtables (ebtables) in auto mode
-Setting up gnupg (2.2.27-3ubuntu2.5) ...
-Setting up gnupg2 (2.2.27-3ubuntu2.5) ...
-Processing triggers for libc-bin (2.35-0ubuntu3.19) ...
-gpg: keyring '/usr/share/keyrings/wazuh.gpg' created
-gpg: directory '/root/.gnupg' created
-gpg: /root/.gnupg/trustdb.gpg: trustdb created
-gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
-gpg: Total number processed: 1
-gpg:               imported: 1
-Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
-Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (75.9 kB/s)
-Reading package lists... Done
-Reading package lists... Done
-Building dependency tree... Done
-Reading state information... Done
-The following NEW packages will be installed:
-  wazuh-agent
-0 upgraded, 1 newly installed, 0 to remove and 4 not upgraded.
-Need to get 13.7 MB of archives.
-After this operation, 49.6 MB of additional disk space will be used.
-Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 0s (45.4 MB/s)
-Preconfiguring packages ...
-Selecting previously unselected package wazuh-agent.
-(Reading database ... 16989 files and directories currently installed.)
-Preparing to unpack .../wazuh-agent_4.14.12-1_amd64.deb ...
-Unpacking wazuh-agent (4.14.12-1) ...
-Setting up wazuh-agent (4.14.12-1) ...
- [INFO] Configuring access log (and BFT event log) ingestion for ssle-storage-r3 in ossec.conf...
-Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
- [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r3' forwarding /var/log/ssle/storage_access.log and bft_events.log.
- [INFO] Hardening container 'ssle-storage-r4' (iptables firewall + wazuh-agent + storage_access.log)...
-Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
-Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
-Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
-Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
-Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 5s (4259 kB/s)
-Reading package lists... Done
-Reading package lists... Done
-Building dependency tree... Done
-Reading state information... Done
-lsb-release is already the newest version (11.1.0ubuntu4).
-curl is already the newest version (7.81.0-1ubuntu1.32).
-python3 is already the newest version (3.10.6-1~22.04.1).
-The following additional packages will be installed:
-  dirmngr gnupg gnupg-l10n gnupg-utils gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm libassuan0 libip6tc2 libksba8
-  libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
-Suggested packages:
-  dbus-user-session pinentry-gnome3 tor parcimonie xloadimage scdaemon firewalld nftables pinentry-doc
-The following NEW packages will be installed:
-  apt-transport-https dirmngr gnupg gnupg-l10n gnupg-utils gnupg2 gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm iptables
-  libassuan0 libip6tc2 libksba8 libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
-0 upgraded, 21 newly installed, 0 to remove and 4 not upgraded.
-Need to get 3080 kB of archives.
-After this operation, 9475 kB of additional disk space will be used.
-Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libip6tc2 amd64 1.8.7-1ubuntu5.2 [20.3 kB]
-Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnfnetlink0 amd64 1.0.1-3build3 [14.6 kB]
-Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnetfilter-conntrack3 amd64 1.0.9-1 [45.3 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnftnl11 amd64 1.2.1-1build1 [65.5 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 iptables amd64 1.8.7-1ubuntu5.2 [455 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 apt-transport-https all 2.4.15ubuntu0.1 [163 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy/main amd64 libassuan0 amd64 2.5.5-1build1 [38.2 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgconf amd64 2.2.27-3ubuntu2.5 [94.3 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libksba8 amd64 1.6.0-2ubuntu0.2 [119 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnpth0 amd64 1.6-3build2 [8664 B]
-Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 dirmngr amd64 2.2.27-3ubuntu2.5 [293 kB]
-Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-l10n all 2.2.27-3ubuntu2.5 [54.5 kB]
-Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-utils amd64 2.2.27-3ubuntu2.5 [309 kB]
-Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg amd64 2.2.27-3ubuntu2.5 [519 kB]
-Get:15 http://archive.ubuntu.com/ubuntu jammy/main amd64 pinentry-curses amd64 1.1.1-1build2 [34.4 kB]
-Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-agent amd64 2.2.27-3ubuntu2.5 [209 kB]
-Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-client amd64 2.2.27-3ubuntu2.5 [62.7 kB]
-Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server amd64 2.2.27-3ubuntu2.5 [57.6 kB]
-Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
-Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
-Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (2500 kB/s)
-Selecting previously unselected package libip6tc2:amd64.
-(Reading database ... 16499 files and directories currently installed.)
-Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
-Unpacking libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
-Selecting previously unselected package libnfnetlink0:amd64.
-Preparing to unpack .../01-libnfnetlink0_1.0.1-3build3_amd64.deb ...
-Unpacking libnfnetlink0:amd64 (1.0.1-3build3) ...
-Selecting previously unselected package libnetfilter-conntrack3:amd64.
-Preparing to unpack .../02-libnetfilter-conntrack3_1.0.9-1_amd64.deb ...
-Unpacking libnetfilter-conntrack3:amd64 (1.0.9-1) ...
-Selecting previously unselected package libnftnl11:amd64.
-Preparing to unpack .../03-libnftnl11_1.2.1-1build1_amd64.deb ...
-Unpacking libnftnl11:amd64 (1.2.1-1build1) ...
-Selecting previously unselected package iptables.
-Preparing to unpack .../04-iptables_1.8.7-1ubuntu5.2_amd64.deb ...
-Unpacking iptables (1.8.7-1ubuntu5.2) ...
-Selecting previously unselected package apt-transport-https.
-Preparing to unpack .../05-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
-Unpacking apt-transport-https (2.4.15ubuntu0.1) ...
-Selecting previously unselected package libassuan0:amd64.
-Preparing to unpack .../06-libassuan0_2.5.5-1build1_amd64.deb ...
-Unpacking libassuan0:amd64 (2.5.5-1build1) ...
-Selecting previously unselected package gpgconf.
-Preparing to unpack .../07-gpgconf_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpgconf (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package libksba8:amd64.
-Preparing to unpack .../08-libksba8_1.6.0-2ubuntu0.2_amd64.deb ...
-Unpacking libksba8:amd64 (1.6.0-2ubuntu0.2) ...
-Selecting previously unselected package libnpth0:amd64.
-Preparing to unpack .../09-libnpth0_1.6-3build2_amd64.deb ...
-Unpacking libnpth0:amd64 (1.6-3build2) ...
-Selecting previously unselected package dirmngr.
-Preparing to unpack .../10-dirmngr_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking dirmngr (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg-l10n.
-Preparing to unpack .../11-gnupg-l10n_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg-l10n (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg-utils.
-Preparing to unpack .../12-gnupg-utils_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gnupg-utils (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg.
-Preparing to unpack .../13-gpg_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package pinentry-curses.
-Preparing to unpack .../14-pinentry-curses_1.1.1-1build2_amd64.deb ...
-Unpacking pinentry-curses (1.1.1-1build2) ...
-Selecting previously unselected package gpg-agent.
-Preparing to unpack .../15-gpg-agent_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-agent (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg-wks-client.
-Preparing to unpack .../16-gpg-wks-client_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-wks-client (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpg-wks-server.
-Preparing to unpack .../17-gpg-wks-server_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpg-wks-server (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gpgsm.
-Preparing to unpack .../18-gpgsm_2.2.27-3ubuntu2.5_amd64.deb ...
-Unpacking gpgsm (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg.
-Preparing to unpack .../19-gnupg_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg (2.2.27-3ubuntu2.5) ...
-Selecting previously unselected package gnupg2.
-Preparing to unpack .../20-gnupg2_2.2.27-3ubuntu2.5_all.deb ...
-Unpacking gnupg2 (2.2.27-3ubuntu2.5) ...
-Setting up libksba8:amd64 (1.6.0-2ubuntu0.2) ...
-Setting up apt-transport-https (2.4.15ubuntu0.1) ...
-Setting up libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
-Setting up libnftnl11:amd64 (1.2.1-1build1) ...
-Setting up libnpth0:amd64 (1.6-3build2) ...
-Setting up libassuan0:amd64 (2.5.5-1build1) ...
-Setting up gnupg-l10n (2.2.27-3ubuntu2.5) ...
-Setting up libnfnetlink0:amd64 (1.0.1-3build3) ...
-Setting up gpgconf (2.2.27-3ubuntu2.5) ...
-Setting up gpg (2.2.27-3ubuntu2.5) ...
-Setting up gnupg-utils (2.2.27-3ubuntu2.5) ...
-Setting up pinentry-curses (1.1.1-1build2) ...
-Setting up gpg-agent (2.2.27-3ubuntu2.5) ...
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-browser.socket → /usr/lib/systemd/user/gpg-agent-browser.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-extra.socket → /usr/lib/systemd/user/gpg-agent-extra.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-ssh.socket → /usr/lib/systemd/user/gpg-agent-ssh.socket.
-Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent.socket → /usr/lib/systemd/user/gpg-agent.socket.
-Setting up gpgsm (2.2.27-3ubuntu2.5) ...
-Setting up dirmngr (2.2.27-3ubuntu2.5) ...
-Created symlink /etc/systemd/user/sockets.target.wants/dirmngr.socket → /usr/lib/systemd/user/dirmngr.socket.
-Setting up gpg-wks-server (2.2.27-3ubuntu2.5) ...
-Setting up libnetfilter-conntrack3:amd64 (1.0.9-1) ...
-Setting up gpg-wks-client (2.2.27-3ubuntu2.5) ...
-Setting up iptables (1.8.7-1ubuntu5.2) ...
-update-alternatives: using /usr/sbin/iptables-legacy to provide /usr/sbin/iptables (iptables) in auto mode
-update-alternatives: using /usr/sbin/ip6tables-legacy to provide /usr/sbin/ip6tables (ip6tables) in auto mode
-update-alternatives: using /usr/sbin/iptables-nft to provide /usr/sbin/iptables (iptables) in auto mode
-update-alternatives: using /usr/sbin/ip6tables-nft to provide /usr/sbin/ip6tables (ip6tables) in auto mode
-update-alternatives: using /usr/sbin/arptables-nft to provide /usr/sbin/arptables (arptables) in auto mode
-update-alternatives: using /usr/sbin/ebtables-nft to provide /usr/sbin/ebtables (ebtables) in auto mode
-Setting up gnupg (2.2.27-3ubuntu2.5) ...
-Setting up gnupg2 (2.2.27-3ubuntu2.5) ...
-Processing triggers for libc-bin (2.35-0ubuntu3.19) ...
-gpg: keyring '/usr/share/keyrings/wazuh.gpg' created
-gpg: directory '/root/.gnupg' created
-gpg: /root/.gnupg/trustdb.gpg: trustdb created
-gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
-gpg: Total number processed: 1
-gpg:               imported: 1
-Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
-Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
-Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (93.2 kB/s)
-Reading package lists... Done
-Reading package lists... Done
-Building dependency tree... Done
-Reading state information... Done
-The following NEW packages will be installed:
-  wazuh-agent
-0 upgraded, 1 newly installed, 0 to remove and 4 not upgraded.
-Need to get 13.7 MB of archives.
-After this operation, 49.6 MB of additional disk space will be used.
-Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (12.0 MB/s)
-Preconfiguring packages ...
-Selecting previously unselected package wazuh-agent.
-(Reading database ... 16989 files and directories currently installed.)
-Preparing to unpack .../wazuh-agent_4.14.12-1_amd64.deb ...
-Unpacking wazuh-agent (4.14.12-1) ...
-Setting up wazuh-agent (4.14.12-1) ...
- [INFO] Configuring access log (and BFT event log) ingestion for ssle-storage-r4 in ossec.conf...
-Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
- [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r4' forwarding /var/log/ssle/storage_access.log and bft_events.log.
- [INFO] Hardening container 'ssle-analytics' (iptables firewall + wazuh-agent + analytics_access.log)...
-Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
-Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
-Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
-Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
-Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
-Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
-Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
-Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
-Fetched 20.6 MB in 7s (3030 kB/s)
-Reading package lists... Done
-Reading package lists... Done
-Building dependency tree... Done
-Reading state information... Done
-lsb-release is already the newest version (11.1.0ubuntu4).
-curl is already the newest version (7.81.0-1ubuntu1.32).
-python3 is already the newest version (3.10.6-1~22.04.1).
-The following additional packages will be installed:
-  dirmngr gnupg gnupg-l10n gnupg-utils gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm libassuan0 libip6tc2 libksba8
-  libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
-Suggested packages:
-  dbus-user-session pinentry-gnome3 tor parcimonie xloadimage scdaemon firewalld nftables pinentry-doc
-The following NEW packages will be installed:
-  apt-transport-https dirmngr gnupg gnupg-l10n gnupg-utils gnupg2 gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm iptables
-  libassuan0 libip6tc2 libksba8 libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
-0 upgraded, 21 newly installed, 0 to remove and 4 not upgraded.
-Need to get 3080 kB of archives.
-After this operation, 9475 kB of additional disk space will be used.
-Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libip6tc2 amd64 1.8.7-1ubuntu5.2 [20.3 kB]
-Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnfnetlink0 amd64 1.0.1-3build3 [14.6 kB]
-Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnetfilter-conntrack3 amd64 1.0.9-1 [45.3 kB]
-Get:4 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnftnl11 amd64 1.2.1-1build1 [65.5 kB]
-Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 iptables amd64 1.8.7-1ubuntu5.2 [455 kB]
-Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 apt-transport-https all 2.4.15ubuntu0.1 [163 kB]
-Get:7 http://archive.ubuntu.com/ubuntu jammy/main amd64 libassuan0 amd64 2.5.5-1build1 [38.2 kB]
-Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgconf amd64 2.2.27-3ubuntu2.5 [94.3 kB]
-Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libksba8 amd64 1.6.0-2ubuntu0.2 [119 kB]
-Get:10 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnpth0 amd64 1.6-3build2 [8664 B]
-Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 dirmngr amd64 2.2.27-3ubuntu2.5 [293 kB]
-Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-l10n all 2.2.27-3ubuntu2.5 [54.5 kB]
-Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-utils amd64 2.2.27-3ubuntu2.5 [309 kB]
-Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg amd64 2.2.27-3ubuntu2.5 [519 kB]
-Get:15 http://archive.ubuntu.com/ubuntu jammy/main amd64 pinentry-curses amd64 1.1.1-1build2 [34.4 kB]
-Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-agent amd64 2.2.27-3ubuntu2.5 [209 kB]
-Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-client amd64 2.2.27-3ubuntu2.5 [62.7 kB]
-Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server amd64 2.2.27-3ubuntu2.5 [57.6 kB]
-Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
-Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
-Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
-Fetched 3080 kB in 1s (2576 kB/s)
+Fetched 3080 kB in 1s (3853 kB/s)
 Selecting previously unselected package libip6tc2:amd64.
 (Reading database ... 16499 files and directories currently installed.)
 Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
@@ -2271,8 +1722,8 @@ Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
 Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
 Hit:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
 Hit:4 http://security.ubuntu.com/ubuntu jammy-security InRelease
-Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [57.5 kB]
-Fetched 74.8 kB in 1s (97.7 kB/s)
+Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Fetched 75.3 kB in 1s (88.1 kB/s)
 Reading package lists... Done
 Reading package lists... Done
 Building dependency tree... Done
@@ -2283,7 +1734,556 @@ The following NEW packages will be installed:
 Need to get 13.7 MB of archives.
 After this operation, 49.6 MB of additional disk space will be used.
 Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
-Fetched 13.7 MB in 1s (19.1 MB/s)
+Fetched 13.7 MB in 1s (12.8 MB/s)
+Preconfiguring packages ...
+Selecting previously unselected package wazuh-agent.
+(Reading database ... 16989 files and directories currently installed.)
+Preparing to unpack .../wazuh-agent_4.14.12-1_amd64.deb ...
+Unpacking wazuh-agent (4.14.12-1) ...
+Setting up wazuh-agent (4.14.12-1) ...
+ [INFO] Configuring access log (and BFT event log) ingestion for ssle-storage-r2 in ossec.conf...
+Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
+ [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r2' forwarding /var/log/ssle/storage_access.log and bft_events.log.
+ [INFO] Hardening container 'ssle-storage-r3' (iptables firewall + wazuh-agent + storage_access.log)...
+Hit:1 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:2 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+Get:4 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:5 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:10 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Get:12 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Fetched 20.6 MB in 7s (2867 kB/s)
+Reading package lists... Done
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+lsb-release is already the newest version (11.1.0ubuntu4).
+curl is already the newest version (7.81.0-1ubuntu1.32).
+python3 is already the newest version (3.10.6-1~22.04.1).
+The following additional packages will be installed:
+  dirmngr gnupg gnupg-l10n gnupg-utils gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm libassuan0 libip6tc2 libksba8
+  libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
+Suggested packages:
+  dbus-user-session pinentry-gnome3 tor parcimonie xloadimage scdaemon firewalld nftables pinentry-doc
+The following NEW packages will be installed:
+  apt-transport-https dirmngr gnupg gnupg-l10n gnupg-utils gnupg2 gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm iptables
+  libassuan0 libip6tc2 libksba8 libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
+0 upgraded, 21 newly installed, 0 to remove and 4 not upgraded.
+Need to get 3080 kB of archives.
+After this operation, 9475 kB of additional disk space will be used.
+Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libip6tc2 amd64 1.8.7-1ubuntu5.2 [20.3 kB]
+Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnfnetlink0 amd64 1.0.1-3build3 [14.6 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnetfilter-conntrack3 amd64 1.0.9-1 [45.3 kB]
+Get:4 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnftnl11 amd64 1.2.1-1build1 [65.5 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 iptables amd64 1.8.7-1ubuntu5.2 [455 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 apt-transport-https all 2.4.15ubuntu0.1 [163 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy/main amd64 libassuan0 amd64 2.5.5-1build1 [38.2 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgconf amd64 2.2.27-3ubuntu2.5 [94.3 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libksba8 amd64 1.6.0-2ubuntu0.2 [119 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnpth0 amd64 1.6-3build2 [8664 B]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 dirmngr amd64 2.2.27-3ubuntu2.5 [293 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-l10n all 2.2.27-3ubuntu2.5 [54.5 kB]
+Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-utils amd64 2.2.27-3ubuntu2.5 [309 kB]
+Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg amd64 2.2.27-3ubuntu2.5 [519 kB]
+Get:15 http://archive.ubuntu.com/ubuntu jammy/main amd64 pinentry-curses amd64 1.1.1-1build2 [34.4 kB]
+Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-agent amd64 2.2.27-3ubuntu2.5 [209 kB]
+Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-client amd64 2.2.27-3ubuntu2.5 [62.7 kB]
+Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server amd64 2.2.27-3ubuntu2.5 [57.6 kB]
+Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
+Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
+Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
+Fetched 3080 kB in 1s (3882 kB/s)
+Selecting previously unselected package libip6tc2:amd64.
+(Reading database ... 16499 files and directories currently installed.)
+Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
+Unpacking libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
+Selecting previously unselected package libnfnetlink0:amd64.
+Preparing to unpack .../01-libnfnetlink0_1.0.1-3build3_amd64.deb ...
+Unpacking libnfnetlink0:amd64 (1.0.1-3build3) ...
+Selecting previously unselected package libnetfilter-conntrack3:amd64.
+Preparing to unpack .../02-libnetfilter-conntrack3_1.0.9-1_amd64.deb ...
+Unpacking libnetfilter-conntrack3:amd64 (1.0.9-1) ...
+Selecting previously unselected package libnftnl11:amd64.
+Preparing to unpack .../03-libnftnl11_1.2.1-1build1_amd64.deb ...
+Unpacking libnftnl11:amd64 (1.2.1-1build1) ...
+Selecting previously unselected package iptables.
+Preparing to unpack .../04-iptables_1.8.7-1ubuntu5.2_amd64.deb ...
+Unpacking iptables (1.8.7-1ubuntu5.2) ...
+Selecting previously unselected package apt-transport-https.
+Preparing to unpack .../05-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
+Unpacking apt-transport-https (2.4.15ubuntu0.1) ...
+Selecting previously unselected package libassuan0:amd64.
+Preparing to unpack .../06-libassuan0_2.5.5-1build1_amd64.deb ...
+Unpacking libassuan0:amd64 (2.5.5-1build1) ...
+Selecting previously unselected package gpgconf.
+Preparing to unpack .../07-gpgconf_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpgconf (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package libksba8:amd64.
+Preparing to unpack .../08-libksba8_1.6.0-2ubuntu0.2_amd64.deb ...
+Unpacking libksba8:amd64 (1.6.0-2ubuntu0.2) ...
+Selecting previously unselected package libnpth0:amd64.
+Preparing to unpack .../09-libnpth0_1.6-3build2_amd64.deb ...
+Unpacking libnpth0:amd64 (1.6-3build2) ...
+Selecting previously unselected package dirmngr.
+Preparing to unpack .../10-dirmngr_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking dirmngr (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg-l10n.
+Preparing to unpack .../11-gnupg-l10n_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg-l10n (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg-utils.
+Preparing to unpack .../12-gnupg-utils_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gnupg-utils (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg.
+Preparing to unpack .../13-gpg_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package pinentry-curses.
+Preparing to unpack .../14-pinentry-curses_1.1.1-1build2_amd64.deb ...
+Unpacking pinentry-curses (1.1.1-1build2) ...
+Selecting previously unselected package gpg-agent.
+Preparing to unpack .../15-gpg-agent_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-agent (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg-wks-client.
+Preparing to unpack .../16-gpg-wks-client_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-wks-client (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg-wks-server.
+Preparing to unpack .../17-gpg-wks-server_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-wks-server (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpgsm.
+Preparing to unpack .../18-gpgsm_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpgsm (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg.
+Preparing to unpack .../19-gnupg_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg2.
+Preparing to unpack .../20-gnupg2_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg2 (2.2.27-3ubuntu2.5) ...
+Setting up libksba8:amd64 (1.6.0-2ubuntu0.2) ...
+Setting up apt-transport-https (2.4.15ubuntu0.1) ...
+Setting up libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
+Setting up libnftnl11:amd64 (1.2.1-1build1) ...
+Setting up libnpth0:amd64 (1.6-3build2) ...
+Setting up libassuan0:amd64 (2.5.5-1build1) ...
+Setting up gnupg-l10n (2.2.27-3ubuntu2.5) ...
+Setting up libnfnetlink0:amd64 (1.0.1-3build3) ...
+Setting up gpgconf (2.2.27-3ubuntu2.5) ...
+Setting up gpg (2.2.27-3ubuntu2.5) ...
+Setting up gnupg-utils (2.2.27-3ubuntu2.5) ...
+Setting up pinentry-curses (1.1.1-1build2) ...
+Setting up gpg-agent (2.2.27-3ubuntu2.5) ...
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-browser.socket → /usr/lib/systemd/user/gpg-agent-browser.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-extra.socket → /usr/lib/systemd/user/gpg-agent-extra.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-ssh.socket → /usr/lib/systemd/user/gpg-agent-ssh.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent.socket → /usr/lib/systemd/user/gpg-agent.socket.
+Setting up gpgsm (2.2.27-3ubuntu2.5) ...
+Setting up dirmngr (2.2.27-3ubuntu2.5) ...
+Created symlink /etc/systemd/user/sockets.target.wants/dirmngr.socket → /usr/lib/systemd/user/dirmngr.socket.
+Setting up gpg-wks-server (2.2.27-3ubuntu2.5) ...
+Setting up libnetfilter-conntrack3:amd64 (1.0.9-1) ...
+Setting up gpg-wks-client (2.2.27-3ubuntu2.5) ...
+Setting up iptables (1.8.7-1ubuntu5.2) ...
+update-alternatives: using /usr/sbin/iptables-legacy to provide /usr/sbin/iptables (iptables) in auto mode
+update-alternatives: using /usr/sbin/ip6tables-legacy to provide /usr/sbin/ip6tables (ip6tables) in auto mode
+update-alternatives: using /usr/sbin/iptables-nft to provide /usr/sbin/iptables (iptables) in auto mode
+update-alternatives: using /usr/sbin/ip6tables-nft to provide /usr/sbin/ip6tables (ip6tables) in auto mode
+update-alternatives: using /usr/sbin/arptables-nft to provide /usr/sbin/arptables (arptables) in auto mode
+update-alternatives: using /usr/sbin/ebtables-nft to provide /usr/sbin/ebtables (ebtables) in auto mode
+Setting up gnupg (2.2.27-3ubuntu2.5) ...
+Setting up gnupg2 (2.2.27-3ubuntu2.5) ...
+Processing triggers for libc-bin (2.35-0ubuntu3.19) ...
+gpg: keyring '/usr/share/keyrings/wazuh.gpg' created
+gpg: directory '/root/.gnupg' created
+gpg: /root/.gnupg/trustdb.gpg: trustdb created
+gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
+gpg: Total number processed: 1
+gpg:               imported: 1
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:4 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Fetched 75.3 kB in 1s (82.0 kB/s)
+Reading package lists... Done
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following NEW packages will be installed:
+  wazuh-agent
+0 upgraded, 1 newly installed, 0 to remove and 4 not upgraded.
+Need to get 13.7 MB of archives.
+After this operation, 49.6 MB of additional disk space will be used.
+Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
+Fetched 13.7 MB in 0s (47.5 MB/s)
+Preconfiguring packages ...
+Selecting previously unselected package wazuh-agent.
+(Reading database ... 16989 files and directories currently installed.)
+Preparing to unpack .../wazuh-agent_4.14.12-1_amd64.deb ...
+Unpacking wazuh-agent (4.14.12-1) ...
+Setting up wazuh-agent (4.14.12-1) ...
+ [INFO] Configuring access log (and BFT event log) ingestion for ssle-storage-r3 in ossec.conf...
+Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
+ [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r3' forwarding /var/log/ssle/storage_access.log and bft_events.log.
+ [INFO] Hardening container 'ssle-storage-r4' (iptables firewall + wazuh-agent + storage_access.log)...
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 6s (3632 kB/s)
+Reading package lists... Done
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+lsb-release is already the newest version (11.1.0ubuntu4).
+curl is already the newest version (7.81.0-1ubuntu1.32).
+python3 is already the newest version (3.10.6-1~22.04.1).
+The following additional packages will be installed:
+  dirmngr gnupg gnupg-l10n gnupg-utils gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm libassuan0 libip6tc2 libksba8
+  libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
+Suggested packages:
+  dbus-user-session pinentry-gnome3 tor parcimonie xloadimage scdaemon firewalld nftables pinentry-doc
+The following NEW packages will be installed:
+  apt-transport-https dirmngr gnupg gnupg-l10n gnupg-utils gnupg2 gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm iptables
+  libassuan0 libip6tc2 libksba8 libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
+0 upgraded, 21 newly installed, 0 to remove and 4 not upgraded.
+Need to get 3080 kB of archives.
+After this operation, 9475 kB of additional disk space will be used.
+Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libip6tc2 amd64 1.8.7-1ubuntu5.2 [20.3 kB]
+Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnfnetlink0 amd64 1.0.1-3build3 [14.6 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnetfilter-conntrack3 amd64 1.0.9-1 [45.3 kB]
+Get:4 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnftnl11 amd64 1.2.1-1build1 [65.5 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 iptables amd64 1.8.7-1ubuntu5.2 [455 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 apt-transport-https all 2.4.15ubuntu0.1 [163 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy/main amd64 libassuan0 amd64 2.5.5-1build1 [38.2 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgconf amd64 2.2.27-3ubuntu2.5 [94.3 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libksba8 amd64 1.6.0-2ubuntu0.2 [119 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnpth0 amd64 1.6-3build2 [8664 B]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 dirmngr amd64 2.2.27-3ubuntu2.5 [293 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-l10n all 2.2.27-3ubuntu2.5 [54.5 kB]
+Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-utils amd64 2.2.27-3ubuntu2.5 [309 kB]
+Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg amd64 2.2.27-3ubuntu2.5 [519 kB]
+Get:15 http://archive.ubuntu.com/ubuntu jammy/main amd64 pinentry-curses amd64 1.1.1-1build2 [34.4 kB]
+Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-agent amd64 2.2.27-3ubuntu2.5 [209 kB]
+Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-client amd64 2.2.27-3ubuntu2.5 [62.7 kB]
+Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server amd64 2.2.27-3ubuntu2.5 [57.6 kB]
+Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
+Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
+Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
+Fetched 3080 kB in 1s (4055 kB/s)
+Selecting previously unselected package libip6tc2:amd64.
+(Reading database ... 16499 files and directories currently installed.)
+Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
+Unpacking libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
+Selecting previously unselected package libnfnetlink0:amd64.
+Preparing to unpack .../01-libnfnetlink0_1.0.1-3build3_amd64.deb ...
+Unpacking libnfnetlink0:amd64 (1.0.1-3build3) ...
+Selecting previously unselected package libnetfilter-conntrack3:amd64.
+Preparing to unpack .../02-libnetfilter-conntrack3_1.0.9-1_amd64.deb ...
+Unpacking libnetfilter-conntrack3:amd64 (1.0.9-1) ...
+Selecting previously unselected package libnftnl11:amd64.
+Preparing to unpack .../03-libnftnl11_1.2.1-1build1_amd64.deb ...
+Unpacking libnftnl11:amd64 (1.2.1-1build1) ...
+Selecting previously unselected package iptables.
+Preparing to unpack .../04-iptables_1.8.7-1ubuntu5.2_amd64.deb ...
+Unpacking iptables (1.8.7-1ubuntu5.2) ...
+Selecting previously unselected package apt-transport-https.
+Preparing to unpack .../05-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
+Unpacking apt-transport-https (2.4.15ubuntu0.1) ...
+Selecting previously unselected package libassuan0:amd64.
+Preparing to unpack .../06-libassuan0_2.5.5-1build1_amd64.deb ...
+Unpacking libassuan0:amd64 (2.5.5-1build1) ...
+Selecting previously unselected package gpgconf.
+Preparing to unpack .../07-gpgconf_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpgconf (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package libksba8:amd64.
+Preparing to unpack .../08-libksba8_1.6.0-2ubuntu0.2_amd64.deb ...
+Unpacking libksba8:amd64 (1.6.0-2ubuntu0.2) ...
+Selecting previously unselected package libnpth0:amd64.
+Preparing to unpack .../09-libnpth0_1.6-3build2_amd64.deb ...
+Unpacking libnpth0:amd64 (1.6-3build2) ...
+Selecting previously unselected package dirmngr.
+Preparing to unpack .../10-dirmngr_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking dirmngr (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg-l10n.
+Preparing to unpack .../11-gnupg-l10n_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg-l10n (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg-utils.
+Preparing to unpack .../12-gnupg-utils_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gnupg-utils (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg.
+Preparing to unpack .../13-gpg_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package pinentry-curses.
+Preparing to unpack .../14-pinentry-curses_1.1.1-1build2_amd64.deb ...
+Unpacking pinentry-curses (1.1.1-1build2) ...
+Selecting previously unselected package gpg-agent.
+Preparing to unpack .../15-gpg-agent_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-agent (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg-wks-client.
+Preparing to unpack .../16-gpg-wks-client_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-wks-client (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg-wks-server.
+Preparing to unpack .../17-gpg-wks-server_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-wks-server (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpgsm.
+Preparing to unpack .../18-gpgsm_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpgsm (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg.
+Preparing to unpack .../19-gnupg_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg2.
+Preparing to unpack .../20-gnupg2_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg2 (2.2.27-3ubuntu2.5) ...
+Setting up libksba8:amd64 (1.6.0-2ubuntu0.2) ...
+Setting up apt-transport-https (2.4.15ubuntu0.1) ...
+Setting up libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
+Setting up libnftnl11:amd64 (1.2.1-1build1) ...
+Setting up libnpth0:amd64 (1.6-3build2) ...
+Setting up libassuan0:amd64 (2.5.5-1build1) ...
+Setting up gnupg-l10n (2.2.27-3ubuntu2.5) ...
+Setting up libnfnetlink0:amd64 (1.0.1-3build3) ...
+Setting up gpgconf (2.2.27-3ubuntu2.5) ...
+Setting up gpg (2.2.27-3ubuntu2.5) ...
+Setting up gnupg-utils (2.2.27-3ubuntu2.5) ...
+Setting up pinentry-curses (1.1.1-1build2) ...
+Setting up gpg-agent (2.2.27-3ubuntu2.5) ...
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-browser.socket → /usr/lib/systemd/user/gpg-agent-browser.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-extra.socket → /usr/lib/systemd/user/gpg-agent-extra.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-ssh.socket → /usr/lib/systemd/user/gpg-agent-ssh.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent.socket → /usr/lib/systemd/user/gpg-agent.socket.
+Setting up gpgsm (2.2.27-3ubuntu2.5) ...
+Setting up dirmngr (2.2.27-3ubuntu2.5) ...
+Created symlink /etc/systemd/user/sockets.target.wants/dirmngr.socket → /usr/lib/systemd/user/dirmngr.socket.
+Setting up gpg-wks-server (2.2.27-3ubuntu2.5) ...
+Setting up libnetfilter-conntrack3:amd64 (1.0.9-1) ...
+Setting up gpg-wks-client (2.2.27-3ubuntu2.5) ...
+Setting up iptables (1.8.7-1ubuntu5.2) ...
+update-alternatives: using /usr/sbin/iptables-legacy to provide /usr/sbin/iptables (iptables) in auto mode
+update-alternatives: using /usr/sbin/ip6tables-legacy to provide /usr/sbin/ip6tables (ip6tables) in auto mode
+update-alternatives: using /usr/sbin/iptables-nft to provide /usr/sbin/iptables (iptables) in auto mode
+update-alternatives: using /usr/sbin/ip6tables-nft to provide /usr/sbin/ip6tables (ip6tables) in auto mode
+update-alternatives: using /usr/sbin/arptables-nft to provide /usr/sbin/arptables (arptables) in auto mode
+update-alternatives: using /usr/sbin/ebtables-nft to provide /usr/sbin/ebtables (ebtables) in auto mode
+Setting up gnupg (2.2.27-3ubuntu2.5) ...
+Setting up gnupg2 (2.2.27-3ubuntu2.5) ...
+Processing triggers for libc-bin (2.35-0ubuntu3.19) ...
+gpg: keyring '/usr/share/keyrings/wazuh.gpg' created
+gpg: directory '/root/.gnupg' created
+gpg: /root/.gnupg/trustdb.gpg: trustdb created
+gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
+gpg: Total number processed: 1
+gpg:               imported: 1
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Get:3 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Hit:4 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:5 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Fetched 75.3 kB in 1s (122 kB/s)
+Reading package lists... Done
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following NEW packages will be installed:
+  wazuh-agent
+0 upgraded, 1 newly installed, 0 to remove and 4 not upgraded.
+Need to get 13.7 MB of archives.
+After this operation, 49.6 MB of additional disk space will be used.
+Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
+Fetched 13.7 MB in 0s (40.1 MB/s)
+Preconfiguring packages ...
+Selecting previously unselected package wazuh-agent.
+(Reading database ... 16989 files and directories currently installed.)
+Preparing to unpack .../wazuh-agent_4.14.12-1_amd64.deb ...
+Unpacking wazuh-agent (4.14.12-1) ...
+Setting up wazuh-agent (4.14.12-1) ...
+ [INFO] Configuring access log (and BFT event log) ingestion for ssle-storage-r4 in ossec.conf...
+Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service → /lib/systemd/system/wazuh-agent.service.
+ [SUCCESS] Wazuh Agent & iptables firewall active on 'ssle-storage-r4' forwarding /var/log/ssle/storage_access.log and bft_events.log.
+ [INFO] Hardening container 'ssle-analytics' (iptables firewall + wazuh-agent + analytics_access.log)...
+Get:1 http://security.ubuntu.com/ubuntu jammy-security InRelease [129 kB]
+Hit:2 http://archive.ubuntu.com/ubuntu jammy InRelease
+Get:3 http://archive.ubuntu.com/ubuntu jammy-updates InRelease [128 kB]
+Get:4 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages [3836 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages [4134 kB]
+Get:6 http://security.ubuntu.com/ubuntu jammy-security/main Translation-en [534 kB]
+Get:7 http://security.ubuntu.com/ubuntu jammy-security/universe amd64 Packages [1100 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main Translation-en [605 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/restricted amd64 Packages [7116 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy-updates/restricted Translation-en [1363 kB]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 Packages [1330 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/universe Translation-en [342 kB]
+Fetched 20.6 MB in 5s (3982 kB/s)
+Reading package lists... Done
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+lsb-release is already the newest version (11.1.0ubuntu4).
+curl is already the newest version (7.81.0-1ubuntu1.32).
+python3 is already the newest version (3.10.6-1~22.04.1).
+The following additional packages will be installed:
+  dirmngr gnupg gnupg-l10n gnupg-utils gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm libassuan0 libip6tc2 libksba8
+  libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
+Suggested packages:
+  dbus-user-session pinentry-gnome3 tor parcimonie xloadimage scdaemon firewalld nftables pinentry-doc
+The following NEW packages will be installed:
+  apt-transport-https dirmngr gnupg gnupg-l10n gnupg-utils gnupg2 gpg gpg-agent gpg-wks-client gpg-wks-server gpgconf gpgsm iptables
+  libassuan0 libip6tc2 libksba8 libnetfilter-conntrack3 libnfnetlink0 libnftnl11 libnpth0 pinentry-curses
+0 upgraded, 21 newly installed, 0 to remove and 4 not upgraded.
+Need to get 3080 kB of archives.
+After this operation, 9475 kB of additional disk space will be used.
+Get:1 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libip6tc2 amd64 1.8.7-1ubuntu5.2 [20.3 kB]
+Get:2 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnfnetlink0 amd64 1.0.1-3build3 [14.6 kB]
+Get:3 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnetfilter-conntrack3 amd64 1.0.9-1 [45.3 kB]
+Get:4 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnftnl11 amd64 1.2.1-1build1 [65.5 kB]
+Get:5 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 iptables amd64 1.8.7-1ubuntu5.2 [455 kB]
+Get:6 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 apt-transport-https all 2.4.15ubuntu0.1 [163 kB]
+Get:7 http://archive.ubuntu.com/ubuntu jammy/main amd64 libassuan0 amd64 2.5.5-1build1 [38.2 kB]
+Get:8 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgconf amd64 2.2.27-3ubuntu2.5 [94.3 kB]
+Get:9 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 libksba8 amd64 1.6.0-2ubuntu0.2 [119 kB]
+Get:10 http://archive.ubuntu.com/ubuntu jammy/main amd64 libnpth0 amd64 1.6-3build2 [8664 B]
+Get:11 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 dirmngr amd64 2.2.27-3ubuntu2.5 [293 kB]
+Get:12 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-l10n all 2.2.27-3ubuntu2.5 [54.5 kB]
+Get:13 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg-utils amd64 2.2.27-3ubuntu2.5 [309 kB]
+Get:14 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg amd64 2.2.27-3ubuntu2.5 [519 kB]
+Get:15 http://archive.ubuntu.com/ubuntu jammy/main amd64 pinentry-curses amd64 1.1.1-1build2 [34.4 kB]
+Get:16 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-agent amd64 2.2.27-3ubuntu2.5 [209 kB]
+Get:17 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-client amd64 2.2.27-3ubuntu2.5 [62.7 kB]
+Get:18 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpg-wks-server amd64 2.2.27-3ubuntu2.5 [57.6 kB]
+Get:19 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gpgsm amd64 2.2.27-3ubuntu2.5 [197 kB]
+Get:20 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 gnupg all 2.2.27-3ubuntu2.5 [315 kB]
+Get:21 http://archive.ubuntu.com/ubuntu jammy-updates/universe amd64 gnupg2 all 2.2.27-3ubuntu2.5 [5544 B]
+Fetched 3080 kB in 1s (5638 kB/s)
+Selecting previously unselected package libip6tc2:amd64.
+(Reading database ... 16499 files and directories currently installed.)
+Preparing to unpack .../00-libip6tc2_1.8.7-1ubuntu5.2_amd64.deb ...
+Unpacking libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
+Selecting previously unselected package libnfnetlink0:amd64.
+Preparing to unpack .../01-libnfnetlink0_1.0.1-3build3_amd64.deb ...
+Unpacking libnfnetlink0:amd64 (1.0.1-3build3) ...
+Selecting previously unselected package libnetfilter-conntrack3:amd64.
+Preparing to unpack .../02-libnetfilter-conntrack3_1.0.9-1_amd64.deb ...
+Unpacking libnetfilter-conntrack3:amd64 (1.0.9-1) ...
+Selecting previously unselected package libnftnl11:amd64.
+Preparing to unpack .../03-libnftnl11_1.2.1-1build1_amd64.deb ...
+Unpacking libnftnl11:amd64 (1.2.1-1build1) ...
+Selecting previously unselected package iptables.
+Preparing to unpack .../04-iptables_1.8.7-1ubuntu5.2_amd64.deb ...
+Unpacking iptables (1.8.7-1ubuntu5.2) ...
+Selecting previously unselected package apt-transport-https.
+Preparing to unpack .../05-apt-transport-https_2.4.15ubuntu0.1_all.deb ...
+Unpacking apt-transport-https (2.4.15ubuntu0.1) ...
+Selecting previously unselected package libassuan0:amd64.
+Preparing to unpack .../06-libassuan0_2.5.5-1build1_amd64.deb ...
+Unpacking libassuan0:amd64 (2.5.5-1build1) ...
+Selecting previously unselected package gpgconf.
+Preparing to unpack .../07-gpgconf_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpgconf (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package libksba8:amd64.
+Preparing to unpack .../08-libksba8_1.6.0-2ubuntu0.2_amd64.deb ...
+Unpacking libksba8:amd64 (1.6.0-2ubuntu0.2) ...
+Selecting previously unselected package libnpth0:amd64.
+Preparing to unpack .../09-libnpth0_1.6-3build2_amd64.deb ...
+Unpacking libnpth0:amd64 (1.6-3build2) ...
+Selecting previously unselected package dirmngr.
+Preparing to unpack .../10-dirmngr_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking dirmngr (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg-l10n.
+Preparing to unpack .../11-gnupg-l10n_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg-l10n (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg-utils.
+Preparing to unpack .../12-gnupg-utils_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gnupg-utils (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg.
+Preparing to unpack .../13-gpg_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package pinentry-curses.
+Preparing to unpack .../14-pinentry-curses_1.1.1-1build2_amd64.deb ...
+Unpacking pinentry-curses (1.1.1-1build2) ...
+Selecting previously unselected package gpg-agent.
+Preparing to unpack .../15-gpg-agent_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-agent (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg-wks-client.
+Preparing to unpack .../16-gpg-wks-client_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-wks-client (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpg-wks-server.
+Preparing to unpack .../17-gpg-wks-server_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpg-wks-server (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gpgsm.
+Preparing to unpack .../18-gpgsm_2.2.27-3ubuntu2.5_amd64.deb ...
+Unpacking gpgsm (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg.
+Preparing to unpack .../19-gnupg_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg (2.2.27-3ubuntu2.5) ...
+Selecting previously unselected package gnupg2.
+Preparing to unpack .../20-gnupg2_2.2.27-3ubuntu2.5_all.deb ...
+Unpacking gnupg2 (2.2.27-3ubuntu2.5) ...
+Setting up libksba8:amd64 (1.6.0-2ubuntu0.2) ...
+Setting up apt-transport-https (2.4.15ubuntu0.1) ...
+Setting up libip6tc2:amd64 (1.8.7-1ubuntu5.2) ...
+Setting up libnftnl11:amd64 (1.2.1-1build1) ...
+Setting up libnpth0:amd64 (1.6-3build2) ...
+Setting up libassuan0:amd64 (2.5.5-1build1) ...
+Setting up gnupg-l10n (2.2.27-3ubuntu2.5) ...
+Setting up libnfnetlink0:amd64 (1.0.1-3build3) ...
+Setting up gpgconf (2.2.27-3ubuntu2.5) ...
+Setting up gpg (2.2.27-3ubuntu2.5) ...
+Setting up gnupg-utils (2.2.27-3ubuntu2.5) ...
+Setting up pinentry-curses (1.1.1-1build2) ...
+Setting up gpg-agent (2.2.27-3ubuntu2.5) ...
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-browser.socket → /usr/lib/systemd/user/gpg-agent-browser.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-extra.socket → /usr/lib/systemd/user/gpg-agent-extra.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent-ssh.socket → /usr/lib/systemd/user/gpg-agent-ssh.socket.
+Created symlink /etc/systemd/user/sockets.target.wants/gpg-agent.socket → /usr/lib/systemd/user/gpg-agent.socket.
+Setting up gpgsm (2.2.27-3ubuntu2.5) ...
+Setting up dirmngr (2.2.27-3ubuntu2.5) ...
+Created symlink /etc/systemd/user/sockets.target.wants/dirmngr.socket → /usr/lib/systemd/user/dirmngr.socket.
+Setting up gpg-wks-server (2.2.27-3ubuntu2.5) ...
+Setting up libnetfilter-conntrack3:amd64 (1.0.9-1) ...
+Setting up gpg-wks-client (2.2.27-3ubuntu2.5) ...
+Setting up iptables (1.8.7-1ubuntu5.2) ...
+update-alternatives: using /usr/sbin/iptables-legacy to provide /usr/sbin/iptables (iptables) in auto mode
+update-alternatives: using /usr/sbin/ip6tables-legacy to provide /usr/sbin/ip6tables (ip6tables) in auto mode
+update-alternatives: using /usr/sbin/iptables-nft to provide /usr/sbin/iptables (iptables) in auto mode
+update-alternatives: using /usr/sbin/ip6tables-nft to provide /usr/sbin/ip6tables (ip6tables) in auto mode
+update-alternatives: using /usr/sbin/arptables-nft to provide /usr/sbin/arptables (arptables) in auto mode
+update-alternatives: using /usr/sbin/ebtables-nft to provide /usr/sbin/ebtables (ebtables) in auto mode
+Setting up gnupg (2.2.27-3ubuntu2.5) ...
+Setting up gnupg2 (2.2.27-3ubuntu2.5) ...
+Processing triggers for libc-bin (2.35-0ubuntu3.19) ...
+gpg: keyring '/usr/share/keyrings/wazuh.gpg' created
+gpg: directory '/root/.gnupg' created
+gpg: /root/.gnupg/trustdb.gpg: trustdb created
+gpg: key 96B3EE5F29111145: public key "Wazuh.com (Wazuh Signing Key) <support@wazuh.com>" imported
+gpg: Total number processed: 1
+gpg:               imported: 1
+Get:1 https://packages.wazuh.com/4.x/apt stable InRelease [17.3 kB]
+Hit:2 http://security.ubuntu.com/ubuntu jammy-security InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu jammy InRelease
+Hit:4 http://archive.ubuntu.com/ubuntu jammy-updates InRelease
+Get:5 https://packages.wazuh.com/4.x/apt stable/main amd64 Packages [58.1 kB]
+Fetched 75.3 kB in 1s (114 kB/s)
+Reading package lists... Done
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+The following NEW packages will be installed:
+  wazuh-agent
+0 upgraded, 1 newly installed, 0 to remove and 4 not upgraded.
+Need to get 13.7 MB of archives.
+After this operation, 49.6 MB of additional disk space will be used.
+Get:1 https://packages.wazuh.com/4.x/apt stable/main amd64 wazuh-agent amd64 4.14.12-1 [13.7 MB]
+Fetched 13.7 MB in 0s (43.7 MB/s)
 Preconfiguring packages ...
 Selecting previously unselected package wazuh-agent.
 (Reading database ... 16989 files and directories currently installed.)
@@ -2304,39 +2304,39 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 +----------------------+---------+-----------------------+------+-----------+-----------+
 |         NAME         |  STATE  |         IPV4          | IPV6 |   TYPE    | SNAPSHOTS |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| prometheus-container | RUNNING | 10.255.255.157 (eth0) |      | CONTAINER | 0         |
+| prometheus-container | RUNNING | 10.255.255.185 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-analytics       | RUNNING | 10.255.255.122 (eth0) |      | CONTAINER | 0         |
+| ssle-analytics       | RUNNING | 10.255.255.240 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-exporter        | RUNNING | 10.255.255.93 (eth0)  |      | CONTAINER | 0         |
+| ssle-exporter        | RUNNING | 10.255.255.219 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-ingestion-p1    | RUNNING | 10.255.255.60 (eth0)  |      | CONTAINER | 0         |
+| ssle-ingestion-p1    | RUNNING | 10.255.255.160 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-ingestion-p2    | RUNNING | 10.255.255.95 (eth0)  |      | CONTAINER | 0         |
+| ssle-ingestion-p2    | RUNNING | 10.255.255.11 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-ingestion-p3    | RUNNING | 10.255.255.86 (eth0)  |      | CONTAINER | 0         |
+| ssle-ingestion-p3    | RUNNING | 10.255.255.139 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-registry        | RUNNING | 10.255.255.75 (eth0)  |      | CONTAINER | 0         |
+| ssle-registry        | RUNNING | 10.255.255.22 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r1      | RUNNING | 10.255.255.59 (eth0)  |      | CONTAINER | 0         |
+| ssle-storage-r1      | RUNNING | 10.255.255.127 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r2      | RUNNING | 10.255.255.47 (eth0)  |      | CONTAINER | 0         |
+| ssle-storage-r2      | RUNNING | 10.255.255.176 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r3      | RUNNING | 10.255.255.212 (eth0) |      | CONTAINER | 0         |
+| ssle-storage-r3      | RUNNING | 10.255.255.161 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-storage-r4      | RUNNING | 10.255.255.48 (eth0)  |      | CONTAINER | 0         |
+| ssle-storage-r4      | RUNNING | 10.255.255.114 (eth0) |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| ssle-temperature     | RUNNING | 10.255.255.204 (eth0) |      | CONTAINER | 0         |
+| ssle-temperature     | RUNNING | 10.255.255.34 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
-| wazuh-container      | RUNNING | 10.255.255.2 (eth0)   |      | CONTAINER | 0         |
+| wazuh-container      | RUNNING | 10.255.255.72 (eth0)  |      | CONTAINER | 0         |
 +----------------------+---------+-----------------------+------+-----------+-----------+
 
 === Service Registry Catalog, unsigned view (GET http://ssle-registry.incus:5050/services) ===
 {
-  "94166ae33183ae7ce3679ca86d0b40d7": {
-    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-temperature.94166ae33183ae7ce3679ca86d0b40d7.temperature",
+  "212e3b120c3d406da35f6d84fdf9e434": {
+    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-temperature.212e3b120c3d406da35f6d84fdf9e434.temperature",
     "kind": "temperature",
-    "id": "94166ae33183ae7ce3679ca86d0b40d7",
+    "id": "212e3b120c3d406da35f6d84fdf9e434",
     "url": "http://ssle-temperature.incus:5000",
     "location": {
       "region": "pt-aveiro",
@@ -2344,12 +2344,12 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-temperature"
     },
-    "timestamp": "2026-12-22T17:15:48.21791466Z"
+    "timestamp": "2026-12-22T17:48:54.498917533Z"
   },
-  "c585c38c3f4e2c4c3ee282f60832f066": {
-    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-analytics.c585c38c3f4e2c4c3ee282f60832f066.analytics",
+  "24d28c846ef0386a5953589b961daf86": {
+    "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-analytics.24d28c846ef0386a5953589b961daf86.analytics",
     "kind": "analytics",
-    "id": "c585c38c3f4e2c4c3ee282f60832f066",
+    "id": "24d28c846ef0386a5953589b961daf86",
     "url": "http://ssle-analytics.incus:5003",
     "location": {
       "region": "pt-aveiro",
@@ -2357,7 +2357,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-analytics"
     },
-    "timestamp": "2026-12-22T17:15:47.730843891Z"
+    "timestamp": "2026-12-22T17:48:53.617380335Z"
   },
   "r1": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica",
@@ -2370,7 +2370,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r1"
     },
-    "timestamp": "2026-12-22T17:15:43.815134185Z"
+    "timestamp": "2026-12-22T17:48:45.010197392Z"
   },
   "r2": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r2.r2.storage-replica",
@@ -2383,7 +2383,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r2"
     },
-    "timestamp": "2026-12-22T17:15:44.527178129Z"
+    "timestamp": "2026-12-22T17:48:46.767253285Z"
   },
   "r3": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r3.r3.storage-replica",
@@ -2396,7 +2396,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r3"
     },
-    "timestamp": "2026-12-22T17:15:45.158747503Z"
+    "timestamp": "2026-12-22T17:48:48.639946296Z"
   },
   "r4": {
     "name": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r4.r4.storage-replica",
@@ -2409,7 +2409,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
       "physical_host": "vm-node-1",
       "logical_env": "incus:ssle-storage-r4"
     },
-    "timestamp": "2026-12-22T17:15:45.786681328Z"
+    "timestamp": "2026-12-22T17:48:50.373550538Z"
   }
 }
 
@@ -2427,31 +2427,31 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
     "ssle-ingestion-p3": "ubuntu-22.04"
   },
   "active": {
-    "service_id": "ingestion-a5ccf851",
-    "url": "http://10.255.255.95:58477",
+    "service_id": "ingestion-71e13b78",
+    "url": "http://10.255.255.11:48780",
     "member": "ssle-ingestion-p2",
-    "fqsn": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-a5ccf851.ingestion",
+    "fqsn": "pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-71e13b78.ingestion",
     "image": "debian-12",
-    "variant": "v4363d7fd",
-    "started_at": "2026-12-22T12:25:08.66763539-05:00"
+    "variant": "v4e4f7c88",
+    "started_at": "2026-12-22T12:59:57.382220261-05:00"
   },
   "interval_secs": 60,
   "overlap_secs": 10,
-  "next_proactive_rotation": "2026-12-22T17:26:04Z"
+  "next_proactive_rotation": "2026-12-22T18:01:07Z"
 }
 
 === BFT Storage Replicas (GET http://ssle-storage-rN.incus:5002/health) ===
-{"replica_id":"r1","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
-{"replica_id":"r2","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
-{"replica_id":"r3","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
-{"replica_id":"r4","view":0,"primary":"r1","last_executed":110,"stable_seq":100}
+{"replica_id":"r1","view":0,"primary":"r1","last_executed":129,"stable_seq":100}
+{"replica_id":"r2","view":0,"primary":"r1","last_executed":129,"stable_seq":100}
+{"replica_id":"r3","view":0,"primary":"r1","last_executed":129,"stable_seq":100}
+{"replica_id":"r4","view":0,"primary":"r1","last_executed":129,"stable_seq":100}
 
 === Analytics Calculated Average (GET http://ssle-analytics.incus:5003/average) ===
 {
-  "average_temperature": 24.83,
-  "count": 110,
-  "snapshot_seq": 110,
-  "state_digest": "b3cdc8ffb60a220016bcef0fee0d86a8839d7e5f5ac4d8c5e5a5b7ca376ec171",
+  "average_temperature": 24.96,
+  "count": 129,
+  "snapshot_seq": 129,
+  "state_digest": "0bf32616fef796dadc12cf187ffb6ed777c0e54493317325170f3a96470b6a5a",
   "agreeing_replicas": [
     "r1",
     "r4"
@@ -2461,15 +2461,15 @@ Created symlink /etc/systemd/system/multi-user.target.wants/wazuh-agent.service 
 
 === Health Exporter Scrape Sample (GET http://ssle-exporter.incus:8000/metrics) ===
 service_health{endpoint="http://ssle-analytics.incus:5003/health",logical_env="incus:ssle-analytics",physical_host="vm-node-1",region="pt-aveiro",service="analytics",zone="lab-ssle"} 1.0
-service_health{endpoint="http://10.255.255.95:58477/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 1.0
+service_health{endpoint="http://10.255.255.11:48780/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-registry.incus:5050/health",logical_env="incus:ssle-registry",physical_host="kali-vm",region="pt-aveiro",service="registry",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r1.incus:5002/health",logical_env="incus:ssle-storage-r1",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r2.incus:5002/health",logical_env="incus:ssle-storage-r2",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r3.incus:5002/health",logical_env="incus:ssle-storage-r3",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-storage-r4.incus:5002/health",logical_env="incus:ssle-storage-r4",physical_host="vm-node-1",region="pt-aveiro",service="storage-replica",zone="lab-ssle"} 1.0
 service_health{endpoint="http://ssle-temperature.incus:5000/health",logical_env="incus:ssle-temperature",physical_host="vm-node-1",region="pt-aveiro",service="temperature",zone="lab-ssle"} 1.0
-service_response_time_seconds{endpoint="http://ssle-analytics.incus:5003/health",logical_env="incus:ssle-analytics",physical_host="vm-node-1",region="pt-aveiro",service="analytics",zone="lab-ssle"} 0.001070
-service_response_time_seconds{endpoint="http://10.255.255.95:58477/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 0.000470
+service_response_time_seconds{endpoint="http://ssle-analytics.incus:5003/health",logical_env="incus:ssle-analytics",physical_host="vm-node-1",region="pt-aveiro",service="analytics",zone="lab-ssle"} 0.006754
+service_response_time_seconds{endpoint="http://10.255.255.11:48780/health",logical_env="incus:ssle-ingestion-p2",physical_host="vm-node-1",region="pt-aveiro",service="ingestion",zone="lab-ssle"} 0.001863
 
 ================================================================================
   SSLE Infrastructure Successfully Deployed!
@@ -2477,27 +2477,27 @@ service_response_time_seconds{endpoint="http://10.255.255.95:58477/health",logic
 
 Container Name         | IPv4 Address       | Port(s)      | Role
 --------------------------------------------------------------------------------
-ssle-registry          | 10.255.255.75      | 5050         | FQSN Service Registry
-ssle-storage-r1        | 10.255.255.59      | 5002         | BFT Storage Replica r1
-ssle-storage-r2        | 10.255.255.47      | 5002         | BFT Storage Replica r2
-ssle-storage-r3        | 10.255.255.212     | 5002         | BFT Storage Replica r3
-ssle-storage-r4        | 10.255.255.48      | 5002         | BFT Storage Replica r4
-ssle-ingestion-p1      | 10.255.255.60      | moving       | MTD Pool ubuntu-22.04 v50bc3115
-ssle-ingestion-p2      | 10.255.255.95      | moving       | MTD Pool debian-12 v4363d7fd
-ssle-ingestion-p3      | 10.255.255.86      | moving       | MTD Pool ubuntu-22.04 vdf8c4c03
-mtd_controller (host)  | 10.255.255.1       | 7070         | MTD Controller (PID 8580)
-ssle-analytics         | 10.255.255.122     | 5003         | Math Average Worker
-ssle-temperature       | 10.255.255.204     | 5000         | Edge HMAC Telemetry Sensor
-ssle-exporter          | 10.255.255.93      | 8000, 8001   | Prometheus Exporters
-prometheus-container   | 10.255.255.157     | 9090         | Prometheus Server & Alerts
-wazuh-container        | 10.255.255.2       | 1514, 1515   | Wazuh SIEM Manager
+ssle-registry          | 10.255.255.22      | 5050         | FQSN Service Registry
+ssle-storage-r1        | 10.255.255.127     | 5002         | BFT Storage Replica r1
+ssle-storage-r2        | 10.255.255.176     | 5002         | BFT Storage Replica r2
+ssle-storage-r3        | 10.255.255.161     | 5002         | BFT Storage Replica r3
+ssle-storage-r4        | 10.255.255.114     | 5002         | BFT Storage Replica r4
+ssle-ingestion-p1      | 10.255.255.160     | moving       | MTD Pool ubuntu-22.04 v655176a4
+ssle-ingestion-p2      | 10.255.255.11      | moving       | MTD Pool debian-12 v4e4f7c88
+ssle-ingestion-p3      | 10.255.255.139     | moving       | MTD Pool ubuntu-22.04 va5b726d3
+mtd_controller (host)  | 10.255.255.1       | 7070         | MTD Controller (PID 133462)
+ssle-analytics         | 10.255.255.240     | 5003         | Math Average Worker
+ssle-temperature       | 10.255.255.34      | 5000         | Edge HMAC Telemetry Sensor
+ssle-exporter          | 10.255.255.219     | 8000, 8001   | Prometheus Exporters
+prometheus-container   | 10.255.255.185     | 9090         | Prometheus Server & Alerts
+wazuh-container        | 10.255.255.72      | 1514, 1515   | Wazuh SIEM Manager
 --------------------------------------------------------------------------------
 
 Useful Access Endpoints:
-  - Prometheus Dashboard:     http://10.255.255.157:9090
-  - Prometheus Targets:       http://10.255.255.157:9090/classic/targets (or API: /api/v1/targets)
-  - Service Registry:         http://10.255.255.75:5050/services
-  - Incident Localization:    http://10.255.255.75:5050/services/locate/ingestion
+  - Prometheus Dashboard:     http://10.255.255.185:9090
+  - Prometheus Targets:       http://10.255.255.185:9090/classic/targets (or API: /api/v1/targets)
+  - Service Registry:         http://10.255.255.22:5050/services
+  - Incident Localization:    http://10.255.255.22:5050/services/locate/ingestion
   - Active Ingestion Gateway: curl -H "Authorization: Bearer $(cat /home/kali/Desktop/ssle/.mtd_state/trigger_token)" http://10.255.255.1:7070/status
   - Manual MTD Rotation:      curl -X POST -H "Authorization: Bearer $(cat /home/kali/Desktop/ssle/.mtd_state/trigger_token)" http://10.255.255.1:7070/rotate
   - MTD Rotation Events:      tail -f /home/kali/Desktop/ssle/.mtd_state/events/mtd_events.log

@@ -1062,8 +1062,10 @@ check "Post-mortem: replicas consistent and gateway healthy" bash -c "grep -q 'B
 scene "D.4" "Decoy lifetime"
 say "Decoys are short-lived (${MTD_DECOY} s here, 300 s by default): afterwards the old endpoint is closed."
 pause
+# The decoy exits by itself; the controller logs the stop shortly after the port has closed
 first_decoy_closed() {
-    [ "$(http_code "${RETIRED[0]}")" = "000" ]
+    [ "$(http_code "${RETIRED[0]}")" = "000" ] &&
+        grep -q "MTD_DECOY_STOPPED .*url=${RETIRED[0]} .*reason=expired" "$MTD_EVENT_LOG_PATH"
 }
 say "Waiting until the first decoy (${RETIRED[0]}) expires..."
 wait_until $((MTD_DECOY + 10)) first_decoy_closed || true

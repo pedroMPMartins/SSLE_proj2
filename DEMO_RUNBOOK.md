@@ -263,10 +263,10 @@ is blocked.
 | B.7 | Each member's `/etc/os-release` and the hash of its deployed binary, then the gadget analysis of the deployed variants. |
 | C.2, C.3 | The Wazuh alerts for each attacker. Afterwards the tamper attacker gets no answer from the gateway or the registry. For Shellshock: the agent's `active-responses.log` and the `iptables` DROP rule on the member, the registry and analytics. |
 | C.5 | Only the oversized body; the flood is B.6. |
-| D.1 | Prometheus itself: its targets (4 replicas, the controller, the moving gateway), `mtd_rotations_total` per trigger, and every alert that fired during the run (`ALERTS`). |
+| D.1 | Prometheus itself: its targets (4 replicas, the controller, the moving gateway), `mtd_rotations_total` per trigger, and every alert that fired during the run (`ALERTS`). The script first waits (at most 30 s) until the current gateway has been scraped: after a rotation its target is `unknown` until the first scrape. |
 | D.2 | The real alerts of this run from `alerts.json`, one row per rule. Then the manager's mtd-rotate calls, and the firewall-drop runs on each agent. |
 | D.3 | The containers' logs are collected into `DEPLOY_DEMO_DIR/collected`, then correlated. |
-| D.4 | The first decoy expires after 300 s. By then the run is usually past it, so there is little or no waiting. Last check: the `iptables` DROP rules left are the attackers' only. |
+| D.4 | The first decoy expires after 300 s. By then the run is usually past it, so there is little or no waiting. The wait ends when the port is closed and the controller has logged `MTD_DECOY_STOPPED`. Last check: the `iptables` DROP rules left are the attackers' only. |
 
 **Quirks of the deployment that the run makes visible:**
 - **Wazuh outruns Prometheus on floods.** Rules 100102 and 100106 react within seconds, while `IngestionRequestFlood` needs 10 s of sustained flooding plus Alertmanager's 5 s `group_wait`. In a real flood Wazuh rotates the gateway and blocks the source first. B.6 therefore drives the Alertmanager path with `amtool`.

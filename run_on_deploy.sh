@@ -1128,10 +1128,20 @@ say "Prometheus scrapes the replicas, the controller and the moving gateway (fou
 say "controller's service discovery). Below: its targets, the rotation counters, and the alerts"
 say "that fired during this run."
 pause
+# A rotation changes the targets and their labels, and a changed target is "unknown" until its
+# first scrape (service discovery and scrapes run every 5 s). PROM_GW: the gateway looked for.
+PROM_GW=""
+prom_scrapes_gateway() {
+    PROM_GW=$(active_hostport)
+    [ -n "$PROM_GW" ] && curl -s -m 3 "${PROM_URL}/api/v1/targets" | jq -e --arg gw "$PROM_GW" \
+        'any(.data.activeTargets[]; .labels.job == "ingestion_mtd" and .labels.instance == $gw and .health == "up")' > /dev/null 2>&1
+}
+say "Waiting until Prometheus has scraped the current gateway (at most 30 s after a rotation)..."
+wait_until 30 prom_scrapes_gateway || true
 run_cmd "curl -s ${PROM_URL}/api/v1/targets | jq -r '.data.activeTargets[] | select(.labels.job | test(\"bft_storage|mtd_controller|ingestion_mtd\")) | [.labels.job, .labels.instance, .health] | @tsv' | column -t"
 check "All 4 replicas and the controller are up in Prometheus" \
     bash -c "[ \$(grep -c '^bft_storage .* up\$' '$OUT') -eq 4 ] && grep -q '^mtd_controller .* up\$' '$OUT'"
-check "Prometheus follows the moving gateway (ingestion_mtd target up)" out_has '^ingestion_mtd .* up$'
+check "Prometheus follows the moving gateway (current gateway ${PROM_GW} up)" out_has "^ingestion_mtd +${PROM_GW//./\\.} +up\$"
 run_cmd "curl -s -G ${PROM_URL}/api/v1/query --data-urlencode 'query=mtd_rotations_total' | jq -r '.data.result[] | [.metric.trigger, .value[1]] | @tsv'"
 check "Prometheus has the Wazuh and Prometheus rotation counters" bash -c "grep -Eq '^wazuh	[1-9]' '$OUT' && grep -Eq '^prometheus	[1-9]' '$OUT'"
 ELAPSED=$(( $(date +%s) - RUN_START_EPOCH + 60 ))
@@ -1179,8 +1189,10 @@ check "Post-mortem: replicas consistent and gateway healthy" bash -c "grep -q 'B
 scene "D.4" "Decoy lifetime and the final state"
 say "Decoys are short-lived (${MTD_DECOY} s on the deployment): afterwards the old endpoint is closed."
 pause
+# The decoy exits by itself; the controller logs the stop shortly after the port has closed
 first_decoy_closed() {
-    [ "$(http_code "${RETIRED[0]}")" = "000" ]
+    [ "$(http_code "${RETIRED[0]}")" = "000" ] &&
+        grep -q "MTD_DECOY_STOPPED .*url=${RETIRED[0]} .*reason=expired" "$MTD_EVENT_LOG_PATH"
 }
 WAIT_LEFT=$(( FIRST_RETIRED_AT + MTD_OVERLAP + MTD_DRAIN + MTD_DECOY + 30 - $(date +%s) ))
 [ "$WAIT_LEFT" -lt 10 ] && WAIT_LEFT=10

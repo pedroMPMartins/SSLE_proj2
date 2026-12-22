@@ -2160,7 +2160,7 @@ fi
 # only what runs without them is checked here: syntax, help, and the pre-flight refusal when the
 # Incus daemon is not reachable (a stub 'incus' that always fails is put first in PATH, so a real
 # deployment on this machine is never touched).
-log_info "9.6 Checking run_on_deploy.sh offline (syntax, --help, pre-flight without Incus)..."
+log_info "9.6 Checking run_on_deploy.sh offline (syntax, --help, pre-flight without Incus, wait conditions)..."
 DEPLOY_DEMO_OK=true
 if ! bash -n run_on_deploy.sh 2>"${TEST_TMP_DIR}/run_on_deploy_syntax.txt"; then
     log_error "run_on_deploy.sh has a syntax error:"
@@ -2185,8 +2185,48 @@ if [ "$PREFLIGHT_RC" -ne 1 ] || ! grep -q 'Incus daemon is not reachable' "${TES
     cat "${TEST_TMP_DIR}/run_on_deploy_preflight.txt"
     DEPLOY_DEMO_OK=false
 fi
+# The wait conditions of scenes D.1 and D.4, taken from the scripts and run against stubs
+# (each call prints "ready" or "wait")
+decoy_wait() { # <script> <HTTP code of the retired endpoint> <event log>
+    (
+        eval "$(sed -n '/^first_decoy_closed() {/,/^}/p' "$1")"
+        http_code() { echo "$STUB_CODE"; }
+        STUB_CODE="$2"
+        RETIRED=("http://10.0.0.1:4000")
+        MTD_EVENT_LOG_PATH="$3"
+        if first_decoy_closed; then echo ready; else echo wait; fi
+    )
+}
+prom_wait() { # <instance> <health>
+    (
+        eval "$(sed -n '/^prom_scrapes_gateway() {/,/^}/p' run_on_deploy.sh)"
+        active_hostport() { echo "10.0.0.1:4000"; }
+        STUB_TARGETS="{\"data\":{\"activeTargets\":[{\"labels\":{\"job\":\"ingestion_mtd\",\"instance\":\"$1\"},\"health\":\"$2\"}]}}"
+        curl() { echo "$STUB_TARGETS"; }
+        PROM_URL="http://stub"
+        if prom_scrapes_gateway; then echo ready; else echo wait; fi
+    )
+}
+echo "MTD_DECOY_STARTED url=http://10.0.0.1:4000 member=p1 service_id=a ttl_secs=300" > "${TEST_TMP_DIR}/decoy_open.log"
+{
+    cat "${TEST_TMP_DIR}/decoy_open.log"
+    echo "MTD_DECOY_STOPPED url=http://10.0.0.1:4000 member=p1 service_id=a reason=expired"
+} > "${TEST_TMP_DIR}/decoy_stopped.log"
+WAIT_RESULTS=""
+for script in run.sh run_on_deploy.sh; do
+    WAIT_RESULTS+="$(decoy_wait "$script" 410 "${TEST_TMP_DIR}/decoy_open.log") "    # still open
+    WAIT_RESULTS+="$(decoy_wait "$script" 000 "${TEST_TMP_DIR}/decoy_open.log") "    # closed, not logged yet
+    WAIT_RESULTS+="$(decoy_wait "$script" 000 "${TEST_TMP_DIR}/decoy_stopped.log") " # closed and logged
+done
+WAIT_RESULTS+="$(prom_wait 10.0.0.1:4000 unknown) " # not scraped yet
+WAIT_RESULTS+="$(prom_wait 10.0.0.2:4000 up) "      # only the previous gateway is up
+WAIT_RESULTS+="$(prom_wait 10.0.0.1:4000 up)"
+if [ "$WAIT_RESULTS" != "wait wait ready wait wait ready wait wait ready" ]; then
+    log_error "The wait conditions of scenes D.1 and D.4 are wrong: ${WAIT_RESULTS}"
+    DEPLOY_DEMO_OK=false
+fi
 if [ "$DEPLOY_DEMO_OK" = true ]; then
-    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, and it refuses to start without Incus (exit 1)."
+    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, it refuses to start without Incus (exit 1), and scenes D.1 and D.4 wait for the right state."
 else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Demo Script for the Incus Deployment (run_on_deploy.sh)")
