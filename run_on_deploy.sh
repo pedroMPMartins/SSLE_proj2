@@ -357,6 +357,44 @@ active_hostport() {
     mtd_status_field '.active.url' | sed 's|^http://||'
 }
 
+# gateway_settled <secs>: exactly one gateway is alive (the last rotation's overlap, drain and
+# cooldown are over) and the next proactive rotation is at least <secs> away
+gateway_settled() {
+    local need="$1" draining last next now settle
+    read -r draining last next < <(curl -s -m 5 -H "Authorization: Bearer ${MTD_TOKEN}" "${MTD_CONTROLLER_URL}/status" | \
+        jq -r '"\(.draining.url // "-") \(.history[-1].at // "-") \(.next_proactive_rotation // "-")"' 2>/dev/null)
+    [ -n "$next" ] && [ "$draining" = "-" ] || return 1
+    now=$(date +%s)
+    settle=$((MTD_OVERLAP + MTD_DRAIN))
+    [ "$MTD_COOLDOWN" -gt "$settle" ] && settle="$MTD_COOLDOWN"
+    if [ "$last" != "-" ] && [ $((now - $(date -d "$last" +%s))) -lt $((settle + 2)) ]; then
+        return 1
+    fi
+    [ "$next" = "-" ] || [ $(($(date -d "$next" +%s) - now)) -ge "$need" ]
+}
+
+# wait_settled <secs>: waits for gateway_settled, so that a proactive rotation does not land in the
+# middle of a scene that attacks the active gateway. The deployment's timer is not changed.
+wait_settled() {
+    gateway_settled "$1" && return 0
+    say "Waiting until one gateway is alive and no timer rotation is due in the next $1 s..."
+    wait_until $((2 * (MTD_INTERVAL + MTD_JITTER) + MTD_OVERLAP + MTD_DRAIN)) gateway_settled "$1" || \
+        say "The gateway did not settle (short rotation interval?); a timer rotation may interfere below."
+}
+
+# member_of <host:port>: the pool container with that address
+member_of() {
+    local ct
+    for ct in "${POOL_CTS[@]}"; do
+        [ "$(ip_of "$ct")" = "${1%:*}" ] && echo "$ct"
+    done
+}
+
+# attacked_hostport <attacker output>: the endpoint the mtd-stale attacker chose, from its own log
+attacked_hostport() {
+    sed -n 's|.*\[Stale\] Attacking http://\([^ /]*\) for .*|\1|p' "$1" | head -n 1
+}
+
 sensor_field() {
     curl -s -m 3 "${TEMPERATURE_URL}/status" | jq -r ".$1 // 0" 2>/dev/null
 }
@@ -909,6 +947,7 @@ scene "B.4" "Attacker reconnaissance"
 say "The attacker first asks the registry (refused without the sensors' key), then scans all"
 say "$((MTD_PORT_MAX - MTD_PORT_MIN + 1)) ports of the range on the ${#POOL_CTS[@]} pool containers to find the gateway."
 pause
+wait_settled 10
 run_cmd "incus exec $(atk scout) -- attacker -mode mtd-recon -registry http://ssle-registry.incus:5050 -scan-hosts ${POOL_IP_LIST} -scan-ports ${MTD_PORT_MIN}-${MTD_PORT_MAX} 2>/dev/null | grep '^RECON'"
 check "The registry refused the attacker's discovery (HTTP 403)" out_has '^RECON_REGISTRY_STATUS=403'
 check "Only a port scan found the gateway" out_has "^RECON_FOUND url=$(mtd_status_field '.active.url') "
@@ -918,6 +957,7 @@ say "Another attacker scans once, then floods the address it found with forged r
 say "sees the 401s in the gateway's access log (rule 100104): firewall-drop blocks the attacker on"
 say "every agent, and the mtd-rotate active response asks the controller to move the gateway."
 pause
+wait_settled 20
 STALE_IP=$(atk_ip stale)
 B5_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ATTACKED=$(active_hostport)
@@ -928,6 +968,12 @@ run_bg "incus exec $(atk stale) -- attacker -mode mtd-stale -scan-hosts ${POOL_I
 STALE_PID=$BG_PID
 say "Waiting for the attacker to finish..."
 wait "$STALE_PID" 2>/dev/null || true
+# The checks below are about the endpoint the attacker really chose
+CHOSEN=$(attacked_hostport "$STALE_OUT")
+if [ -n "$CHOSEN" ] && [ -n "$(member_of "$CHOSEN")" ]; then
+    ATTACKED="$CHOSEN"
+    ATTACKED_MEMBER=$(member_of "$CHOSEN")
+fi
 run_cmd "sed -n '/Attack Timeline/,\$p' ${STALE_OUT}" 40
 check "The attacker lost its target" out_has '^STALE_RESULT=target_lost'
 check "The attacker's forged readings were rejected first" out_has '^ +[0-9]+ +\| +[0-9]+ +\| +[1-9]'
@@ -950,6 +996,7 @@ say "The flooder opens 60 connections at once: the gateway's token bucket (45 re
 say "within the first wave, before Wazuh can react to the first rejected request and block it."
 pause
 sleep $((MTD_COOLDOWN + 1))
+wait_settled 20
 GW=$(mtd_status_field '.active.url')
 ATTACKED=$(active_hostport)
 ATTACKED_MEMBER=$(mtd_status_field '.active.member')
@@ -973,6 +1020,7 @@ run_cmd "curl -s ${PROM_URL}/api/v1/alerts | jq -c '.data.alerts[] | select(.lab
 say "The Prometheus path: an IngestionRequestFlood alert for the current gateway is given to the"
 say "deployed Alertmanager (amtool), which routes it to the controller's webhook with the token."
 sleep $((MTD_COOLDOWN + 1))
+wait_settled 20
 ACTIVE_HOSTPORT=$(active_hostport)
 B6B_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ALERT_END=$(date -u -d '+45 seconds' +%Y-%m-%dT%H:%M:%SZ)
@@ -995,11 +1043,19 @@ echo "{\"status\":\"firing\",\"alerts\":[{\"status\":\"firing\",\"labels\":{\"al
 run_cmd "curl -s -X POST -H \"Authorization: Bearer \$MTD_TOKEN\" -d @${DEMO_DIR}/alert_stale.json ${MTD_CONTROLLER_URL}/trigger/alertmanager"
 check "Alert about a retired endpoint: ignored (the attacker is on a stale address)" out_has '"action":"ignored"'
 sleep $((MTD_COOLDOWN + 1))
+wait_settled 10
 ACTIVE_MEMBER=$(mtd_status_field '.active.member')
 run_cmd "curl -s -X POST -H \"Authorization: Bearer \$MTD_TOKEN\" -d '{\"rule_id\":\"100105\",\"agent_name\":\"${ACTIVE_MEMBER}\"}' ${MTD_CONTROLLER_URL}/trigger/wazuh"
 check "Wazuh rule 100105 (a single HTTP 429) is not a rotation trigger: ignored" out_has '"action":"ignored"'
 run_cmd "curl -s -X POST -H \"Authorization: Bearer \$MTD_TOKEN\" -d '{\"rule_id\":\"100100\",\"agent_name\":\"${ACTIVE_MEMBER}\",\"srcip\":\"10.66.0.1\"}' ${MTD_CONTROLLER_URL}/trigger/wazuh"
 check "Wazuh rule 100100 (Shellshock) on the active member ${ACTIVE_MEMBER}: rotating" out_has '"action":"rotating"'
+# The second alert must name the new active member: wait until the rotation has finished
+member_moved() {
+    local member
+    member=$(mtd_status_field '.active.member')
+    [ -n "$member" ] && [ "$member" != "$ACTIVE_MEMBER" ]
+}
+wait_until 10 member_moved || true
 run_cmd "curl -s -X POST -H \"Authorization: Bearer \$MTD_TOKEN\" -d '{\"rule_id\":\"100100\",\"agent_name\":\"$(mtd_status_field '.active.member')\",\"srcip\":\"10.66.0.1\"}' ${MTD_CONTROLLER_URL}/trigger/wazuh"
 check "A second alert within the cooldown: suppressed" out_has '"action":"suppressed"'
 

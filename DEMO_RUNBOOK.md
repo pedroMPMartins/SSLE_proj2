@@ -227,6 +227,7 @@ The only changes are the ones the scenarios need, and they are undone at the end
 A run takes an estimated 15 minutes. Most of it is waiting for the deployment's own timers:
 - Prometheus `for:` windows;
 - the cooldown between reactive rotations;
+- a quiet moment before the attacks of B.4 to B.6: one gateway alive and no timer rotation due within 10 to 20 s, so a proactive rotation does not land in the middle of a scene;
 - the checkpoint that repairs the tampering replica;
 - the first decoy's expiry.
 

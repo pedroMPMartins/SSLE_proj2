@@ -2207,6 +2207,38 @@ prom_wait() { # <instance> <health>
         if prom_scrapes_gateway; then echo ready; else echo wait; fi
     )
 }
+# The wait of scenes B.4 to B.6: one gateway alive, and no timer rotation due within 20 s
+settled_wait() { # <draining URL or null> <seconds since the last rotation> <seconds to the next one, or none>
+    (
+        eval "$(sed -n '/^gateway_settled() {/,/^}/p' run_on_deploy.sh)"
+        NOW=$(date +%s)
+        # The controller reports the last rotation in local time and the next one in UTC
+        STUB_STATUS=$(jq -n --arg d "$1" --arg at "$(TZ=UTC+5 date -d "@$((NOW - $2))" +%Y-%m-%dT%H:%M:%S.123456789-05:00)" \
+            '{draining: (if $d == "null" then null else {url: $d} end), history: [{at: "2020-01-01T00:00:00Z"}, {at: $at}]}')
+        if [ "$3" != none ]; then
+            STUB_STATUS=$(echo "$STUB_STATUS" | jq --arg n "$(date -u -d "@$((NOW + $3))" +%Y-%m-%dT%H:%M:%SZ)" '.next_proactive_rotation = $n')
+        fi
+        curl() { echo "$STUB_STATUS"; }
+        MTD_TOKEN=t MTD_CONTROLLER_URL=http://stub MTD_OVERLAP=10 MTD_DRAIN=5 MTD_COOLDOWN=15
+        if gateway_settled 20; then echo ready; else echo wait; fi
+    )
+}
+SETTLED_RESULTS="$(settled_wait http://10.0.0.1:4000 5 50) "  # the old gateway still serves
+SETTLED_RESULTS+="$(settled_wait null 12 50) "                # the old gateway drains
+SETTLED_RESULTS+="$(settled_wait null 30 8) "                 # a timer rotation is about to happen
+SETTLED_RESULTS+="$(settled_wait null 30 40) "                # settled
+SETTLED_RESULTS+="$(settled_wait null 30 none)"               # settled, proactive rotation disabled
+if [ "$SETTLED_RESULTS" != "wait wait wait ready ready" ]; then
+    log_error "The gateway wait of scenes B.4 to B.6 is wrong: ${SETTLED_RESULTS}"
+    DEPLOY_DEMO_OK=false
+fi
+# Scene B.5 reads the attacked endpoint from the attacker's own log
+echo '2026/12/27 23:06:44 [Stale] Attacking http://10.0.0.1:4000 for 25s (concurrency 2, delay 50 ms, rescan every 0s)' > "${TEST_TMP_DIR}/stale_attack.log"
+CHOSEN_RESULT=$(eval "$(sed -n '/^attacked_hostport() {/,/^}/p' run_on_deploy.sh)"; attacked_hostport "${TEST_TMP_DIR}/stale_attack.log")
+if [ "$CHOSEN_RESULT" != "10.0.0.1:4000" ]; then
+    log_error "Scene B.5 does not read the attacked endpoint from the attacker's log: '${CHOSEN_RESULT}'"
+    DEPLOY_DEMO_OK=false
+fi
 echo "MTD_DECOY_STARTED url=http://10.0.0.1:4000 member=p1 service_id=a ttl_secs=300" > "${TEST_TMP_DIR}/decoy_open.log"
 {
     cat "${TEST_TMP_DIR}/decoy_open.log"
@@ -2226,7 +2258,7 @@ if [ "$WAIT_RESULTS" != "wait wait ready wait wait ready wait wait ready" ]; the
     DEPLOY_DEMO_OK=false
 fi
 if [ "$DEPLOY_DEMO_OK" = true ]; then
-    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, it refuses to start without Incus (exit 1), and scenes D.1 and D.4 wait for the right state."
+    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, it refuses to start without Incus (exit 1), and scenes B.4 to B.6, D.1 and D.4 wait for the right state."
 else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Demo Script for the Incus Deployment (run_on_deploy.sh)")
