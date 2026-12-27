@@ -1,0 +1,25 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Project 1 built a telemetry architecture in which field sensors send signed temperature readings to an ingestion gateway, a storage service persists them, and an analytics service consumes them. That work concentrated on \textit{detecting} and \textit{preventing} attacks: rate limiting, input filtering, message authentication, a SIEM with active responses, and automated event correlation. Those controls share an assumption, namely that the attacker is stopped before a component is compromised. In a large-scale system this assumption does not hold forever. With many nodes, some will eventually be misconfigured, unpatched or controlled by an attacker.
+
+Attack tolerance starts from the opposite assumption. It accepts that some attacks succeed and asks whether the \textit{system} still delivers a correct service. Looking at the Project 1 architecture with this question exposes two weaknesses:
+\begin{enumerate}
+    \item \textbf{A single storage node is trusted unconditionally.} All telemetry is written to one SQLite database that analytics reads directly. Whoever controls that node can alter, drop or invent readings, and every consumer believes the result. No detection rule of Project 1 looks at whether the stored data is true. Project 1 itself named Byzantine fault tolerant replication as future work.
+    \item \textbf{The perimeter is static.} The ingestion gateway has one fixed address, \texttt{ssle-ingestion}\allowbreak\texttt{.incus:5001}. An attacker needs to find it only once, and can then study it, flood it or try exploits against it for as long as they like. The defender has to be right every time, while the attacker's knowledge never expires.
+\end{enumerate}
+
+This project addresses the two weaknesses with two mechanisms from the course syllabus: \textbf{distributed consensus with Byzantine Fault Tolerance}~\citep{lamport1982byzantine,castro1999practical} for the storage, and \textbf{diversification through Moving Target Defense}~\citep{jajodia2011mtd,cho2020mtd} for the gateway. They are complementary. BFT masks the effects of a node that is already compromised, while MTD makes it harder to compromise the exposed node in the first place.
+
+\subsection{System Overview and Implemented Scope}
+I built both mechanisms on top of the Project 1 code base, in Go and without external consensus or orchestration frameworks. The source code, tests, benchmarks and deployment scripts are available at \url{https://github.com/pedroMPMartins/SSLE_proj2}. The work covers five areas:
+\begin{itemize}
+    \item \textbf{Replicated storage:} a simplified PBFT protocol with signed messages, view changes, checkpoints, state transfer and self-repair, used by the gateway for writes and by analytics for reads.
+    \item \textbf{Moving gateway:} a controller that rotates the gateway over a pool of containers, a registry hardened with signed writes and concealed discovery, and sensors that follow the gateway without losing readings.
+    \item \textbf{Diversification and decoys:} each pool member runs a different build of the gateway on one of two base images, and each retired endpoint is taken over by a decoy that records who still uses it.
+    \item \textbf{Integration with Project 1:} Prometheus and Wazuh trigger rotations, new alerts and rules cover the consensus and the rotations, and the FCAPS correlation engine explains the new incidents.
+    \item \textbf{Evaluation:} measured effectiveness, cost and scalability of both mechanisms, including the conditions under which each one fails.
+\end{itemize}
+
+\subsection{Document Outline}
+\cref{sec:architecture} describes the architecture and what changed since Project 1. \cref{sec:risk_management} analyzes the attack surfaces and models both faults with Attack-Defense Trees. \cref{sec:two_faults} presents the approach to each fault: the threat, its relevance, how it is exploited, the mechanism, why it works, and its validation. \cref{sec:integration} details the integration with Project 1. \cref{sec:evaluation} evaluates effectiveness and scalability. \cref{sec:conclusion} concludes with the findings, the limitations and future work.

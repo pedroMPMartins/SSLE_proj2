@@ -1,0 +1,114 @@
+\section{Risk Management and Mitigation}
+\label{sec:risk_management}
+
+This section states what the attacker can do, maps the attack surfaces related to the two faults, and models each fault with an Attack-Defense Tree~\citep{kordy2014adt}.
+
+\subsection{Attacker Model and Assumptions}
+\label{sec:assumptions}
+\cref{tab:assumptions} summarizes the assumptions. They matter more here than in Project 1, because a tolerance mechanism only gives guarantees \textit{relative to a threshold}: $f$ faulty replicas for BFT, and the lifetime of an endpoint for MTD.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Attacker model and trusted components for each fault.}
+\label{tab:assumptions}
+\begin{tabularx}{\textwidth}{>{\hsize=0.5\hsize}L>{\hsize=1.25\hsize}L>{\hsize=1.25\hsize}L}
+\toprule
+ & \textbf{Fault 1: Byzantine storage} & \textbf{Fault 2: Static gateway} \\
+\midrule
+\textbf{Attacker can} & Fully control up to $f$ replicas, which may collude: tamper, equivocate, stay silent or forge. Observe, delay, drop, replay and inject messages on the replica network. & Scan the address and port range, attack what is found (flood, exploits, forged readings), re-scan, and query the registry without credentials. \\
+\textbf{Attacker cannot} & Break Ed25519 or SHA-256, steal the key of a correct replica, or control more than $f$ replicas. & Compromise the controller, the registry or the host, or obtain the sensors' HMAC key. \\
+\textbf{Threshold} & $f = \lfloor (n-1)/3 \rfloor$ faulty replicas & Time to find and exploit an endpoint, against its remaining lifetime \\
+\textbf{Trusted} & Key generation at deploy time, the static membership, the gateway as a client & Controller, registry, Incus host, detection pipeline \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Attack Surface Decomposition}
+\begin{enumerate}
+    \item \textbf{Stored telemetry (\texttt{:5002}):} a compromised storage node changes values at rest or lies in its replies. In Project 1 this surface had no control beyond the container boundary.
+    \item \textbf{Replica network:} the consensus protocol is a new surface. An attacker who reaches a replica can try to inject votes, impersonate a replica, or replay messages.
+    \item \textbf{Perimeter gateway:} the only service that must accept traffic from untrusted networks, and therefore the target of scanning, floods and exploits.
+    \item \textbf{Service Registry (\texttt{:5050}):} it decides where the sensors send their data. In Project 1, \texttt{POST /register} was open to anyone, so an attacker could redirect the traffic, and \texttt{GET /services/ingestion} gave away the address. With a moving gateway, the registry becomes the most valuable target.
+    \item \textbf{MTD control API (\texttt{:7070}):} whoever can trigger rotations at will can use them to harm availability. The alerts that trigger rotations are part of this surface, because the attacker can cause them deliberately.
+\end{enumerate}
+
+\subsection{Attack-Defense Tree for Fault 1: Byzantine Storage}
+\cref{fig:adt_bft} decomposes the goal of corrupting or stopping the stored telemetry. The last branch is deliberately left without a defense: it is the residual risk that defines the limit of the mechanism, and \cref{sec:eval_bft} measures what happens there.
+
+\tikzset{
+    goal/.style={rectangle, draw=red!80!black, fill=red!15, rounded corners, thick, align=center, font=\small\bfseries, minimum height=0.9cm, minimum width=8.0cm},
+    attack/.style={rectangle, draw=red!70!black, fill=red!5, rounded corners, thick, align=center, font=\footnotesize, minimum height=1.5cm, text width=2.55cm},
+    residual/.style={rectangle, draw=black!60, fill=gray!15, rounded corners, thick, dashed, align=center, font=\footnotesize, minimum height=2.0cm, text width=2.55cm},
+    defense/.style={rectangle, draw=green!60!black, fill=green!15, rounded corners, thick, align=center, font=\footnotesize, minimum height=2.0cm, text width=2.55cm},
+    monitorn/.style={rectangle, draw=blue!60!black, fill=blue!8, rounded corners, thick, align=center, font=\footnotesize, minimum height=1.3cm, text width=2.55cm},
+    adedge/.style={-Latex, thick, draw=black!70},
+    defedge/.style={-Latex, dashed, thick, draw=green!60!black},
+    monedge/.style={-Latex, dotted, very thick, draw=blue!60!black}
+}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[scale=0.84, transform shape]
+\node[goal] (root) at (0, 0) {Corrupt or stop the stored telemetry};
+\foreach \i/\x/\t in {1/-7.75/{\textbf{A1:} One replica alters stored values or replies}, 2/-4.65/{\textbf{A2:} The primary equivocates on the order}, 3/-1.55/{\textbf{A3:} A replica crashes or stays silent}, 4/1.55/{\textbf{A4:} Forge or replay consensus messages}, 5/4.65/{\textbf{A5:} Impersonate a replica in the registry}, 6/7.75/{\textbf{A6:} Compromise $f + 1$ or more replicas}}
+  { \node[attack] (a\i) at (\x, -2.1) {\t}; \draw[adedge] (root.south) -- (a\i.north); }
+\foreach \i/\x/\t in {1/-7.75/{\textbf{D1:} $f + 1$ matching replies; repair at checkpoints}, 2/-4.65/{\textbf{D2:} $2f + 1$ quorums; signed proof; view change}, 3/-1.55/{\textbf{D3:} $2f + 1$ quorum; view change; state transfer}, 4/1.55/{\textbf{D4:} Ed25519 on every message; sequence numbers}, 5/4.65/{\textbf{D5:} Signed writes; static membership}}
+  { \node[defense] (d\i) at (\x, -4.75) {\t}; \draw[defedge] (d\i) -- (a\i); }
+\node[residual] (d6) at (7.75, -4.75) {\textbf{Residual risk:} beyond the threshold; only detected};
+\draw[dashed, thick, draw=black!60] (d6) -- (a6);
+\foreach \i/\x/\t in {1/-7.75/{Wazuh 100204, 100205, 100206}, 2/-4.65/{Wazuh 100203, 100207}, 3/-1.55/{Prometheus \texttt{BFTReplica\-Down}}, 4/1.55/{Wazuh 100201, 100210, 100212}, 5/4.65/{Wazuh 100109}, 6/7.75/{Wazuh 100209, \texttt{BFTQuorum\-Lost}}}
+  { \node[monitorn] (m\i) at (\x, -7.1) {\t}; \draw[monedge] (m\i) -- (d\i); }
+\end{tikzpicture}
+\caption{Attack-Defense Tree for the Byzantine storage fault. Red: attacks (disjunctive). Green: tolerance mechanisms. Blue: detection through the Project 1 pipeline. Gray: residual risk.}
+\label{fig:adt_bft}
+\end{figure}
+
+\subsection{Attack-Defense Tree for Fault 2: Static Gateway}
+\cref{fig:adt_mtd} does the same for the gateway. Moving the endpoint only answers branch B1. The other branches are ways to get around the movement: asking the registry, scanning again, redirecting the sensors, turning the rotations into a denial of service, or carrying the same exploit to the next instance. A moving gateway without these defenses would provide little protection.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[scale=0.84, transform shape]
+\node[goal] (root) at (0, 0) {Compromise or disrupt the ingestion gateway};
+\foreach \i/\x/\t in {1/-7.75/{\textbf{B1:} Keep using the address found by a scan}, 2/-4.65/{\textbf{B2:} Ask the registry for the address}, 3/-1.55/{\textbf{B3:} Redirect sensors with a rogue entry}, 4/1.55/{\textbf{B4:} Force constant rotations}, 5/4.65/{\textbf{B5:} Reuse an exploit on the next instance}, 6/7.75/{\textbf{B6:} Re-scan faster than the gateway moves}}
+  { \node[attack] (a\i) at (\x, -2.1) {\t}; \draw[adedge] (root.south) -- (a\i.north); }
+\foreach \i/\x/\t in {1/-7.75/{\textbf{D1:} Proactive and reactive rotation; decoys}, 2/-4.65/{\textbf{D2:} Discovery only with a signed lookup}, 3/-1.55/{\textbf{D3:} Ed25519 writes, only by the controller}, 4/1.55/{\textbf{D4:} Cooldown; token; stale alerts ignored}, 5/4.65/{\textbf{D5:} Different build and base image}}
+  { \node[defense] (d\i) at (\x, -4.75) {\t}; \draw[defedge] (d\i) -- (a\i); }
+\node[residual] (d6) at (7.75, -4.75) {\textbf{Residual risk:} reduced by reactive rotation and \texttt{firewall-drop}};
+\draw[dashed, thick, draw=black!60] (d6) -- (a6);
+\foreach \i/\x/\t in {1/-7.75/{Wazuh 100310, 100311}, 2/-4.65/{Wazuh 100110, 100111}, 3/-1.55/{Wazuh 100109}, 4/1.55/{Wazuh 100304, 100305, 100309}, 5/4.65/{Variant and image in rotation log}, 6/7.75/{Wazuh 100102, 100104, 100106}}
+  { \node[monitorn] (m\i) at (\x, -7.1) {\t}; \draw[monedge] (m\i) -- (d\i); }
+\end{tikzpicture}
+\caption{Attack-Defense Tree for the static gateway fault, with the same conventions as \cref{fig:adt_bft}.}
+\label{fig:adt_mtd}
+\end{figure}
+
+\subsection{Risk Assessment}
+\cref{tab:risk} rates each branch before and after the mechanisms. The ratings are qualitative and reflect my judgment of this system; the evaluation in \cref{sec:evaluation} supports the residual column where the branch could be measured.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Qualitative risk assessment of the attack branches.}
+\label{tab:risk}
+\begin{tabularx}{\textwidth}{lcccL}
+\toprule
+\textbf{Attack} & \textbf{Likelihood} & \textbf{Impact} & \textbf{Residual} & \textbf{Reason for the residual rating} \\
+\midrule
+\textbf{A1: Tampering replica} & Medium & Critical & Low & Outvoted by $f+1$ replies and repaired at a checkpoint. \\
+\textbf{A2: Equivocation} & Low & Critical & Low & Cannot gather two quorums; costs one view change. \\
+\textbf{A3: Crash or silence} & High & High & Low & Masked, except for a pause during a view change. \\
+\textbf{A4: Forged messages} & Medium & Critical & Low & Signatures fail and the message is dropped. \\
+\textbf{A5: Rogue replica entry} & Medium & High & Low & Membership does not come from the registry. \\
+\textbf{A6: More than $f$ replicas} & Low & Critical & \textbf{High} & Wrong results can be accepted; only detection remains. \\
+\midrule
+\textbf{B1: Stale address} & High & High & Low & Useless after the next rotation. \\
+\textbf{B2: Open discovery} & High & Medium & Low & Refused without the sensors' key. \\
+\textbf{B3: Rogue redirect} & Medium & Critical & Low & Only the controller's key is accepted. \\
+\textbf{B4: Rotation storm} & Medium & Medium & Low & At most one reactive rotation per $15\,\text{s}$. \\
+\textbf{B5: Exploit reuse} & Low & Critical & Medium & Layouts differ, but the program logic does not. \\
+\textbf{B6: Fast re-scan} & Medium & High & \textbf{High} & A complete scan takes seconds on a local network. \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -1,0 +1,277 @@
+\section{Evaluation of Effectiveness and Scalability}
+\label{sec:evaluation}
+
+This section answers two questions for each mechanism: does it tolerate the attack, and what does it cost as the system grows? Everything is produced by one script (\texttt{scripts/run\_evaluation.sh}), which writes the raw data and the figures to \texttt{results/}.
+
+\subsection{Method and Test Environment}
+\label{sec:method}
+There are two sources of evidence:
+\begin{itemize}
+    \item \textbf{Benchmarks} run as local processes on one laptop (Intel Core i7-8550U, 8 hardware threads, $16\,\text{GB}$ of memory, Go 1.25). All replicas share its CPU, so the absolute numbers are lower than on separate machines, and the trends are more meaningful than the values. The replica databases are kept in memory (tmpfs) unless stated otherwise, so that the protocol is measured rather than the laptop's disk.
+    \item \textbf{A validation run} on the Incus deployment, with real containers, addresses, Wazuh agents and firewall rules (\cref{sec:validation_run}).
+\end{itemize}
+In the MTD benchmarks, attackers and sensors share the address \texttt{127.0.0.1}. Rate limiting is therefore disabled there, since a limit per address would mix both kinds of traffic.
+
+% ==============================================================================
+\subsection{Fault 1: Effectiveness of the BFT Storage}
+\label{sec:eval_bft}
+Each scenario performs 300 sequential writes, and one verified read after every 10 writes, with $n = 4$. An operation is \textit{correct}, \textit{wrong} (a false result was confirmed by $f + 1$ replicas), or \textit{failed} (no $f + 1$ matching replies in time). After 5 consecutive failures the replica set is considered stalled, and the remaining writes are not attempted.
+
+\begin{table}[!htb]
+\centering
+\footnotesize
+\caption{Outcome of 300 writes and 30 reads per scenario ($n = 4$, $f = 1$).}
+\label{tab:bft_effectiveness}
+\begin{tabularx}{\textwidth}{Lcccccc}
+\toprule
+ & \multicolumn{4}{c}{\textbf{Writes}} & \multicolumn{2}{c}{\textbf{Reads}} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-7}
+\textbf{Scenario} & \textbf{Correct} & \textbf{Wrong} & \textbf{Failed} & \textbf{Not attempted} & \textbf{Correct} & \textbf{Wrong} \\
+\midrule
+No fault & 300 & 0 & 0 & 0 & 30 & 0 \\
+1 tampering replica & 300 & 0 & 0 & 0 & 30 & 0 \\
+1 silent primary & 300 & 0 & 0 & 0 & 30 & 0 \\
+1 equivocating primary & 300 & 0 & 0 & 0 & 30 & 0 \\
+1 forging replica & 300 & 0 & 0 & 0 & 30 & 0 \\
+\midrule
+2 tampering replicas ($> f$) & 44 & \textbf{56} & 5 & 195 & 7 & \textbf{3} \\
+1 tampering, 1 silent ($> f$) & 100 & 0 & 5 & 195 & 10 & 0 \\
+2 silent replicas ($> f$) & 0 & 0 & 5 & 295 & 0 & 0 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Within the threshold, no operation failed or returned a wrong result} (\cref{tab:bft_effectiveness}). \textbf{Beyond it, the way the system fails depends on the attacker} (\cref{fig:bft_timeline}):
+\begin{itemize}
+    \item Two colluding tamperers can supply the $f + 1 = 2$ matching replies by themselves. The client accepted 56 false results, starting with the very first write. Which pair of replies arrives first decides each outcome. This is the worst case, because integrity is lost without an error.
+    \item With one tamperer and one silent replica, the liar is still alone, so nothing false is accepted. The system stalls after 100 writes: no checkpoint can become stable with only two honest digests, and the log window of 100 requests fills up.
+    \item With two silent replicas, nothing commits. Availability is lost but integrity is kept.
+\end{itemize}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.92\textwidth]{bft_effectiveness_timeline.pdf}
+\caption{Outcome of every write when more than $f$ replicas are faulty.}
+\label{fig:bft_timeline}
+\end{figure}
+
+% ==============================================================================
+\subsection{Fault 1: Scalability of the BFT Storage}
+\label{sec:scal_bft}
+
+\subsubsection{Message Complexity}
+In the normal case the primary sends $n - 1$ pre-prepares, the $n - 1$ backups send $n - 1$ prepares each, and all $n$ replicas send $n - 1$ commits each:
+\begin{equation}
+    M(n) = (n-1) + (n-1)^2 + n(n-1) = 2n(n-1) \in O(n^2)
+\end{equation}
+\cref{tab:bft_scalability} compares this model with the messages counted by the replicas. With one client, the measured cost exceeds the model by at most $1\%$, which corresponds to the checkpoint messages.
+
+\begin{table}[!htb]
+\centering
+\footnotesize
+\caption{BFT storage under load (mean of 3 runs of $20\,\text{s}$; no write failed in any run).}
+\label{tab:bft_scalability}
+\begin{tabularx}{\textwidth}{CCCCCC}
+\toprule
+\textbf{Replicas $n$, $f$} & \textbf{Clients} & \textbf{Throughput (writes/s)} & \textbf{p50 latency (ms)} & \textbf{p95 latency (ms)} & \textbf{Messages per write (model)} \\
+\midrule
+4, 1 & 1 & 193.8 & 5.0 & 6.8 & 24.2 (24) \\
+4, 1 & 8 & 218.0 & 35.9 & 48.8 & 24.2 (24) \\
+4, 1 & 32 & 193.0 & 136.3 & 278.2 & 26.0 (24) \\
+\midrule
+7, 2 & 1 & 72.0 & 13.5 & 18.6 & 84.8 (84) \\
+7, 2 & 8 & 78.8 & 99.5 & 133.7 & 84.5 (84) \\
+7, 2 & 32 & 77.0 & 404.2 & 517.1 & 84.8 (84) \\
+\midrule
+10, 3 & 1 & 37.5 & 25.9 & 35.3 & 181.5 (180) \\
+10, 3 & 8 & 38.7 & 202.6 & 271.0 & 180.1 (180) \\
+10, 3 & 32 & 33.4 & 924.2 & 1147.0 & 208.8 (180) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Throughput and Latency}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.95\textwidth]{bft_scalability.pdf}
+\caption{Throughput and latency of the BFT storage against the number of replicas.}
+\label{fig:bft_scalability}
+\end{figure}
+Three observations follow from \cref{tab:bft_scalability} and \cref{fig:bft_scalability}:
+\begin{itemize}
+    \item \textbf{More tolerance costs performance.} Going from $f = 1$ to $f = 3$ divides the throughput by more than 5. Adding replicas buys fault tolerance and not capacity, the opposite of scaling out a stateless service.
+    \item \textbf{More clients only add waiting time.} Throughput is almost the same with 1, 8 and 32 clients, while latency grows with the number of clients. Requests are ordered one by one and I did not implement batching, so the storage is saturated even at low concurrency.
+    \item \textbf{Overload is less stable.} With 32 clients at $n = 4$ the three runs ranged from 143 to 271 writes/s. The slower runs needed 28 to 32 messages per write, which points to retransmissions. The fastest run needed only 18, fewer than the model. Its vote counts match those of three replicas instead of four, so one replica had most likely fallen behind and did not vote. The quorum of three carried on without it, which is correct behavior, but such a run has no fault margin left.
+\end{itemize}
+
+To put the numbers in perspective, 218 writes/s at $n = 4$ are enough for about 1000 sensors that each send a reading every $5\,\text{s}$. A larger fleet needs batching or several replica sets, each responsible for one region (\cref{sec:future_work}).
+
+An early measurement exposed a defect in my implementation: duplicate requests made the replicas repeat their votes, which cost 72 messages per write at $n = 4$ and 403 at $n = 7$. Limiting retransmissions to one per $500\,\text{ms}$ brought the cost down to the model, and raised the throughput at $n = 7$ with one client from 16 to about 70 writes/s.
+
+\subsubsection{Cost Against the Single Node}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.88\textwidth]{storage_baseline.pdf}
+\caption{Committed writes per second and rejected writes: Project 1 storage against BFT storage.}
+\label{fig:baseline}
+\end{figure}
+\cref{fig:baseline} compares the BFT storage with the single node of Project 1, measured again with the same load generator. With one client, the single node is about 17 times faster (3542 against 211 writes/s). This is the direct price of consensus. With concurrent clients the single node rejects most writes with \texttt{SQLITE\_BUSY}: $81\%$ with 5 clients and $97.5\%$ with 50. The BFT storage commits about 250 writes/s without rejecting any, because the agreed order also serializes the database access. This second result is a side effect and not an argument for BFT, since a write queue in the single node would solve the same problem at a much lower cost. The reason to pay for BFT is integrity.
+
+\textbf{Durable storage} is the other cost. With the databases on the laptop's disk, which the four replicas share, throughput at $n = 4$ fell to between 19 and 97 writes/s with one client, and to about 26 with eight. Each replica synchronizes its disk at every write, so a real deployment needs one disk per replica, which independent failures require anyway.
+
+% ==============================================================================
+\subsection{Fault 2: Effectiveness of the Moving Gateway}
+\label{sec:eval_mtd}
+Three attackers run at the same time against each rotation period $T$ (with $J = T/3$): one scans only once, one re-scans every $60\,\text{s}$, and one every $15\,\text{s}$. The \textit{reach rate} is the fraction of attack requests that reach a real gateway instance. Rejected requests count as reaching it, so this measures exposure and not successful exploitation.
+
+\begin{table}[!htb]
+\centering
+\footnotesize
+\caption{Reach rate of each attacker against the rotation period.}
+\label{tab:mtd_reach}
+\begin{tabularx}{\textwidth}{LCCCC}
+\toprule
+\textbf{Rotation period $T$} & \textbf{Rotations} & \textbf{Scans once} & \textbf{Re-scans every 60 s} & \textbf{Re-scans every 15 s} \\
+\midrule
+Static (no MTD) & 0 & 100\% & 100\% & 100\% \\
+120 s & 2 & 30.3\% & 95.5\% & 95.2\% \\
+60 s & 3 & 38.7\% & 75.2\% & 95.2\% \\
+30 s & 4 & 29.5\% & 55.9\% & 77.3\% \\
+10 s & 11 & 14.5\% & 26.2\% & 58.2\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.66\textwidth]{mtd_attack_reach.pdf}
+\caption{Attack requests that reach the gateway, with and without MTD.}
+\label{fig:mtd_reach}
+\end{figure}
+
+\cref{tab:mtd_reach} and \cref{fig:mtd_reach} show that \textbf{what matters is the ratio between the re-scan period and the rotation period}. The attacker who scans once loses the target for good at the first retirement. Its reach rate then depends mainly on how long the run lasts after that moment, which is why its values do not decrease steadily with $T$: the runs last between 120 and $360\,\text{s}$. Attackers who re-scan are only slowed down. At the default $T = 60\,\text{s}$, re-scanning every $15\,\text{s}$ keeps $95\%$ of the requests on target. Proactive rotation alone does not stop a persistent attacker.
+
+Each configuration was run once and contains few rotations, so the individual values depend on where the random rotations fall. An earlier run of the same experiment differed by up to 25 percentage points for one configuration. The differences between attackers and the general trend are reliable, but single percentages are not.
+
+\subsubsection{How Fast Reconnaissance Goes Stale}
+The value of an address can also be computed directly. If a scan happens at a random moment, the mean time until the next rotation is the mean residual time of a uniform interval on $[T-J, T+J]$. Adding the overlap $O$ gives the mean time for which the address remains valid:
+\begin{equation}
+    \label{eq:staleness}
+    \mathbb{E}[\text{validity}] = \frac{\mathbb{E}[X^2]}{2\,\mathbb{E}[X]} + O = \frac{T^2 + J^2/3}{2T} + O
+\end{equation}
+\cref{tab:staleness} compares this model with the values obtained from the rotation logs, and \cref{fig:staleness} shows the full curves.
+
+\begin{table}[!htb]
+\centering
+\footnotesize
+\caption{Mean time for which a discovered address remains valid ($J = T/3$, $O = 10\,\text{s}$).}
+\label{tab:staleness}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Rotation period $T$} & \textbf{10 s} & \textbf{30 s} & \textbf{60 s} & \textbf{120 s} \\
+\midrule
+Model, \cref{eq:staleness} (s) & 15.2 & 25.6 & 41.1 & 72.2 \\
+Measured (s) & 15.3 & 25.3 & 43.3 & 77.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.62\textwidth]{mtd_staleness.pdf}
+\caption{Probability that a discovered address still reaches the gateway, against its age.}
+\label{fig:staleness}
+\end{figure}
+
+The model also shows a design limit. Even with a very small $T$, the validity does not fall below the overlap of $10\,\text{s}$, which exists so that sensors do not lose readings. Shortening it requires a shorter cache in the sensors and therefore more registry load.
+
+\subsubsection{Reactive Rotation}
+The benchmark above measures only the timer. The combination with detection is much stronger: on the deployment, an attacker who had just found the gateway lost it within 2 seconds of the first forged readings, because Wazuh blocked the source and moved the gateway (\cref{tab:mtd_validation}). The proactive rotation limits the attacker who stays \textit{below} the detection thresholds, and the reactive rotation limits the one who does not.
+
+\subsubsection{What the Decoys Reveal}
+The one-shot attacker sent between 3206 and 9517 requests per run to decoys, and kept using the dead address until the end of every run. Attackers who re-scan leave a retired endpoint after at most about one re-scan period (at most $14\,\text{s}$ and $46\,\text{s}$ for the $15\,\text{s}$ and $60\,\text{s}$ attackers). No legitimate sensor reached a decoy in the benchmark. On the deployment, however, Prometheus did: for a few seconds after a rotation it still scrapes the old address, and it appears in the log of the decoy. Decoy hits are a strong signal, but not proof of an attack.
+
+\subsubsection{Diversity of the Instances}
+To estimate whether an exploit survives a rotation, I compared 9 variants of the gateway with ordinary builds. I count \textit{gadgets}, the 8-byte code fragments that end in a return instruction and that code reuse attacks chain together. An exploit with fixed addresses keeps working only if its gadgets are at the \textit{same address} in the next build.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.70\textwidth]{diversity_gadgets.pdf}
+\caption{Gadgets that survive from one build to another, by kind of build. \textit{garble} is an external Go obfuscator.}
+\label{fig:gadgets}
+\end{figure}
+
+Two ordinary builds are identical, so all gadgets survive. Between any two different builds, at most $0.04\%$ keep their address (\cref{fig:gadgets}). However, 70 to $88\%$ still exist \textit{somewhere} in the other binary. Diversification breaks exploits with fixed addresses, but not an attacker who can first leak the memory layout.
+
+% ==============================================================================
+\subsection{Fault 2: Cost and Scalability of the Moving Gateway}
+\label{sec:scal_mtd}
+
+\subsubsection{Impact on Legitimate Traffic}
+Five sensors, each sending a reading every $200\,\text{ms}$, ran during the attacks. \textbf{None of the 22\,431 readings was lost or had to be retried} in any configuration. \cref{fig:mtd_impact} shows that the latency around a rotation is the same as at any other time. A rotation takes about $110\,\text{ms}$ locally and between 336 and $430\,\text{ms}$ for the rotations requested on the deployment, where a container command is involved. The sensors do not notice it, because the old endpoint keeps serving.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.60\textwidth]{mtd_rotation_impact.pdf}
+\caption{95th percentile latency of legitimate readings against the time since the last rotation.}
+\label{fig:mtd_impact}
+\end{figure}
+
+Diversification adds no time to a rotation ($107\,\text{ms}$ on average with and without it), because the variants are built at deploy time. Building one takes about $1\,\text{s}$ with a warm cache, or about one minute with \textit{garble}.
+
+\subsubsection{Registry Load}
+Since sensors must look up the gateway repeatedly, the registry carries the cost of MTD. With $C$ sensors, a cache time $\tau$, and $S$ rotating services with period $T$:
+\begin{equation}
+    \lambda = \frac{C}{\tau} + \frac{2S}{T} \quad \text{[requests/s]}
+\end{equation}
+Each lookup is signed and each rotation needs two signed writes. I measured $C$ from 10 to 5000 and $S$ from 1 to 50, with $\tau = 8\,\text{s}$ and $T = 30\,\text{s}$.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.98\textwidth]{mtd_registry_load.pdf}
+\caption{Registry load, lookup latency and CPU use against the number of sensors.}
+\label{fig:registry_load}
+\end{figure}
+
+\cref{tab:registry_load} and \cref{fig:registry_load} show that the load is linear in the number of sensors and barely depends on the number of rotating services. The registry served all requests without errors, and the 99th percentile latency stayed below $4\,\text{ms}$. CPU use is the limit. It reaches $87\%$ of one core with 5000 sensors and 50 services, twice as much as with one service, because each response lists all instances ($15\,\text{KiB}$ instead of $0.3$).
+
+\begin{table}[!htb]
+\centering
+\footnotesize
+\caption{Registry with 5000 sensors against the number of rotating services.}
+\label{tab:registry_load}
+\begin{tabularx}{\textwidth}{CCCCC}
+\toprule
+\textbf{Rotating services} & \textbf{Offered lookups/s} & \textbf{Achieved lookups/s} & \textbf{p99 latency (ms)} & \textbf{CPU (\% of one core)} \\
+\midrule
+1 & 625 & 624.5 & 1.68 & 43.8 \\
+10 & 625 & 620.8 & 2.03 & 50.7 \\
+50 & 625 & 623.7 & 3.79 & 87.4 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\subsection{Validation Run on the Deployment}
+\label{sec:validation_run}
+The script \texttt{run\_on\_deploy.sh} executes every scenario against the Incus deployment and checks each result. Attacks come from separate containers, each with its own address. The run took 880 seconds, and \textbf{all 119 checks passed} (\cref{tab:validation_run}). The full output is in the repository, in the file \texttt{outputs/}\allowbreak\texttt{run\_on\_deploy.txt}.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Automated checks of the validation run on the Incus deployment.}
+\label{tab:validation_run}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Part} & \textbf{Passed} & \textbf{Failed} \\
+\midrule
+Deployment, discovery and telemetry & 14 & 0 \\
+BFT replicated storage & 33 & 0 \\
+Moving Target Defense & 45 & 0 \\
+Project 1 defenses and Wazuh reaction & 14 & 0 \\
+Prometheus, Wazuh and FCAPS correlation & 13 & 0 \\
+\midrule
+\textbf{Total} & \textbf{119} & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table}

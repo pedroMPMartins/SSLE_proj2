@@ -1,0 +1,59 @@
+\section{Conclusions and Future Work}
+\label{sec:conclusion}
+
+This project extended the telemetry architecture of Project 1 so that it keeps operating correctly when an attack succeeds, using two mechanisms of a different nature: masking a compromised storage node with Byzantine consensus, and limiting the value of reconnaissance with a moving gateway.
+
+\subsection{Main Findings and Contributions}
+\begin{enumerate}
+    \item \textbf{One Byzantine replica out of four has no effect on correctness.} Tampering, equivocation, silence and forgery all ended with $100\%$ correct writes and reads. The faulty replica was identified by name and, once restored, repaired its own data.
+    \item \textbf{The threshold is real.} With two colluding replicas, the client accepted 56 false results. BFT should be seen as a precise contract and not as general protection.
+    \item \textbf{Tolerance does not scale like capacity.} The message cost follows $2n(n-1)$, and throughput falls from about 200 to 38 writes/s between $n = 4$ and $n = 10$.
+    \item \textbf{MTD limits exposure at almost no cost to legitimate users.} An attacker who scans once loses the gateway permanently, and no reading was lost because of a rotation. A simple model predicts how long an address stays valid.
+    \item \textbf{MTD depends on what surrounds it.} Moving the endpoint would be pointless with an open registry. Signed discovery, trigger filtering, diversification and detection were all needed to make the movement useful.
+    \item \textbf{Detection and tolerance are stronger together.} The timer alone left $95\%$ of the requests of a fast re-scanning attacker on target. The reactive rotation, driven by the Project 1 pipeline, removed an attacker within 2 seconds.
+\end{enumerate}
+
+\subsection{Critical Discussion of Limitations}
+\label{sec:limitations}
+The solution is not perfect, and the reasons are instructive.
+
+\paragraph{BFT storage:}
+\begin{itemize}
+    \item \textbf{The replicas do not fail independently.} The limit of $f$ faults assumes that compromising one replica does not help with the next. My four replicas run the same binary, on the same kernel and the same physical host. One exploitable bug, or a compromised host, affects all of them at once. I diversified the gateway but not the replicas.
+    \item \textbf{BFT guarantees agreement and not truth.} A compromised gateway or sensor can submit a false reading with a valid signature, and the replicas will faithfully agree on it.
+    \item \textbf{Liveness has gaps.} During a view change, writes wait for several seconds, and some were not confirmed on the deployment. A restarted replica only catches up at the next checkpoint, so for up to 50 requests the system may run without a margin.
+    \item \textbf{The protocol is simplified.} There is no batching, no proactive recovery, no key rotation and no change of membership at run time. Messages between replicas are authenticated but not encrypted. I tested the implementation, but did not verify it formally.
+\end{itemize}
+
+\paragraph{MTD gateway:}
+\begin{itemize}
+    \item \textbf{A fast scanner wins against the timer.} A complete scan took $3.1\,\text{s}$ on the local network, against rotations every $60\,\text{s}$. The search space (3 hosts and 40\,001 ports) is small. An attacker who scans slowly from many addresses may also avoid the reactive path.
+    \item \textbf{New trusted components.} The controller and the registry are single points of failure, and the controller's key decides where all sensors send their data. The attack surface was partly moved and not removed.
+    \item \textbf{One shared key opens the discovery.} All sensors share one HMAC key, so one stolen sensor reveals the gateway at every rotation.
+    \item \textbf{Diversity is shallow.} The variants come from the same source code, so an error in the program logic works on all of them. The pool holds only three variants, and most of the code still exists at other addresses.
+\end{itemize}
+
+\paragraph{Evaluation:}
+\begin{itemize}
+    \item The benchmarks ran on a single machine, so network delays between replicas were not measured, and CPU contention increases the cost at $n = 10$.
+    \item The MTD experiment has one run per configuration and few rotations per run.
+    \item The cost of maintaining two base images on the deployment was not measured.
+\end{itemize}
+
+\subsection{Future Work}
+\label{sec:future_work}
+\begin{enumerate}
+    \item \textbf{Diverse and distributed replicas:} place the replicas on different hosts and operating systems, and ideally use different implementations. This would make the assumption of independent faults realistic, and is where the two mechanisms of this project meet.
+    \item \textbf{Scaling the consensus:} request batching, one replica set per region following the FQSN hierarchy, or a protocol with linear communication such as HotStuff~\citep{yin2019hotstuff}.
+    \item \textbf{Proactive recovery:} restart replicas periodically from a clean image~\citep{castro2002practical}, so that the limit of $f$ applies to a time window and not to the whole life of the system. The rotation controller already contains most of what is needed.
+    \item \textbf{A larger and smarter movement space:} IPv6 addresses to make scanning impractical, several active gateways, and a rotation period that adapts to the observed threat level~\citep{sengupta2020mtd}.
+    \item \textbf{Replicated control plane:} run the registry on the same BFT library, and give each sensor its own key so that a stolen one can be revoked.
+\end{enumerate}
+
+\subsection{Artifact and Code Availability}
+The source code, deployment scripts, tests, attack tools, raw results and the output of the validation run are available in the project repository:
+\begin{center}
+\url{https://github.com/pedroMPMartins/SSLE_proj2}
+\end{center}
+
+In conclusion, attack tolerance does not replace detection and prevention. It defines what the system still guarantees when they fail. The most useful result of this project is therefore not that both mechanisms work, but that the point at which each of them stops working is known and measured.

@@ -1,0 +1,252 @@
+\section{Approach to the Two Faults}
+\label{sec:two_faults}
+
+This section treats the two faults selected from the syllabus. For each one I follow the same structure: threat description, system relevance, exploitation mechanics, tolerance mechanism, why the strategy works, and practical validation. The validation evidence comes from a run of \texttt{run\_on\_deploy.sh} against the Incus deployment (\cref{sec:validation_run}); the quantitative benchmarks are in \cref{sec:evaluation}.
+
+% ==============================================================================
+\subsection{Fault 1: Byzantine Storage Node (Distributed Consensus)}
+\label{sec:fault1}
+
+\paragraph{1. Threat Description:}
+A \textit{Byzantine} component behaves arbitrarily: it may crash, but it may also lie, and it may tell different lies to different peers~\citep{lamport1982byzantine}. A storage node controlled by an attacker is the typical example. It keeps answering health checks and looks normal from the outside, while it changes values, hides readings or reports a false history.
+
+\paragraph{2. System Relevance:}
+The stored readings are the product of this system. If a node can change a dangerous $98.5\,^{\circ}\text{C}$ into a normal $21.0\,^{\circ}\text{C}$ after the reading was accepted, all the work done to protect it in transit is lost. The HMAC of Project 1 does not help, because it is verified at the gateway, before the value is stored. Crash-tolerant replication (such as a primary with a standby copy) does not help either: it assumes that a node that answers tells the truth.
+
+\paragraph{3. Exploitation Mechanics:}
+I implemented the attacks so that the defense could be tested against real misbehavior. A replica started with \texttt{BFT\_BYZANTINE\_MODE} acts as an attacker who controls that node, and \texttt{cmd/attacker} acts as an outsider on the replica network:
+\begin{itemize}
+    \item \textbf{\texttt{tamper}:} the replica stores and returns altered temperatures.
+    \item \textbf{\texttt{equivocate}:} as primary, the replica sends conflicting orderings of requests to different backups.
+    \item \textbf{\texttt{silent}:} the replica stops answering. As primary, it blocks the ordering of new requests.
+    \item \textbf{\texttt{forge}:} the replica sends messages with invalid signatures or in the name of another replica.
+\end{itemize}
+\begin{lstlisting}[language=bash]
+# A compromised replica (inside its container)
+systemctl set-environment BFT_BYZANTINE_MODE=tamper
+systemctl restart ssle-storage-replica
+# An outsider injects forged votes and client writes
+./bin/attacker -mode bft-forge -requests 40 \
+    -target http://ssle-storage-r1.incus:5002
+\end{lstlisting}
+
+\paragraph{4. Tolerance Mechanism:}
+The storage is a replicated state machine~\citep{schneider1990smr}: $n = 3f + 1$ replicas start from the same state and execute the same requests in the same order. The order is agreed with a simplified version of Practical Byzantine Fault Tolerance (PBFT)~\citep{castro1999practical,castro2002practical}. The default is $n = 4$ and $f = 1$.
+
+\subparagraph{Normal case.} \cref{fig:pbft} shows the messages of one write. All of them are signed with Ed25519~\citep{bernstein2012ed25519}.
+\begin{enumerate}
+    \item \textbf{Request.} The gateway signs the reading and sends it to all replicas. The timestamp comes from the request and never from a replica's clock, so that execution is deterministic.
+    \item \textbf{Pre-prepare.} The primary of view $v$, replica $v \bmod n$, assigns sequence number $s$ and broadcasts it with the request digest $d$.
+    \item \textbf{Prepare.} Each backup that accepts the assignment broadcasts a PREPARE for $(v, s, d)$. The pre-prepare plus $2f$ matching prepares guarantee that no other request can be prepared for $s$ in view $v$.
+    \item \textbf{Commit.} A prepared replica broadcasts a COMMIT. With $2f + 1$ matching commits, the request is committed, and it is executed once every earlier request has been executed.
+    \item \textbf{Reply.} Each replica answers with the result and its state digest. The gateway accepts when $f + 1$ replies match.
+\end{enumerate}
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.95, transform shape,
+    life/.style={draw=black!40},
+    msg/.style={-Latex, draw=blue!70!black},
+    rep/.style={-Latex, draw=green!50!black, thick},
+    bad/.style={draw=red!70!black, dashed},
+    who/.style={font=\footnotesize, anchor=east, align=right}
+]
+\foreach \y/\n in {0/{Gateway (client)}, -1/{r1 (primary)}, -2/{r2}, -3/{r3}, -4/{r4 (faulty)}}
+  { \node[who] at (-0.1, \y) {\n}; \draw[life] (0, \y) -- (13.4, \y); }
+\foreach \x in {2.2, 4.9, 7.6, 10.5} \draw[black!25, dashed] (\x, 0.6) -- (\x, -4.4);
+\foreach \x/\l in {1.1/Request, 3.55/Pre-prepare, 6.25/Prepare, 9.05/Commit, 11.9/Reply} \node[font=\footnotesize\bfseries] at (\x, 0.8) {\l};
+% request to all
+\foreach \y in {-1,-2,-3,-4} \draw[msg] (0.3, 0) -- (1.9, \y);
+% pre-prepare
+\foreach \y in {-2,-3,-4} \draw[msg] (2.5, -1) -- (4.6, \y);
+% prepare: r2, r3 to all others
+\foreach \y in {-1,-3,-4} \draw[msg] (5.2, -2) -- (7.3, \y);
+\foreach \y in {-1,-2,-4} \draw[msg] (5.2, -3) -- (7.3, \y);
+% commit: r1, r2, r3 to all others
+\foreach \y in {-2,-3,-4} \draw[msg] (7.9, -1) -- (10.2, \y);
+\foreach \y in {-1,-3,-4} \draw[msg] (7.9, -2) -- (10.2, \y);
+\foreach \y in {-1,-2,-4} \draw[msg] (7.9, -3) -- (10.2, \y);
+% replies
+\foreach \y in {-1,-2,-3} \draw[rep] (10.8, \y) -- (13.0, 0);
+\node[font=\Large\bfseries, text=red!70!black] at (5.2, -4) {$\times$};
+\end{tikzpicture}
+\caption{Normal-case messages of one write with $n = 4$ and a silent replica r4. The three correct replicas form the quorum of $2f + 1 = 3$, and the gateway accepts after $f + 1 = 2$ matching replies.}
+\label{fig:pbft}
+\end{figure}
+
+\subparagraph{Tamper-evident state.} Each replica extends a hash chain with every executed request:
+\begin{equation}
+    \sigma_s = H(\sigma_{s-1} \mathbin{\Vert} d_s \mathbin{\Vert} \text{result}_s \mathbin{\Vert} \text{stored\_value}_s)
+\end{equation}
+Because the digest covers the value that was \textit{actually stored}, two replicas have the same $\sigma_s$ only if they hold the same data. A replica that stores altered values diverges even if its replies look correct.
+
+\subparagraph{View change.} A backup starts a timer when it learns of a request that has not been executed. If the timer expires ($2\,\text{s}$, doubled at each consecutive failure), or if the backup holds two conflicting orderings signed by the primary, it votes for the next view. The new primary must present $2f + 1$ votes, and re-proposes every request that may have been committed before.
+
+\subparagraph{Checkpoints, state transfer and self-repair.} Every 50 requests, the replicas sign their state digest. A checkpoint with $2f + 1$ matching signatures is \textit{stable}: older messages are discarded, and a replica that is behind can fetch the missing requests from any peer, because the resulting digest must match the signed one. A replica whose own state disagrees with a stable checkpoint discards its data and rebuilds it. A node that was compromised and then restored to honest code therefore also repairs its data.
+
+\subparagraph{Verified reads.} Analytics asks every replica for its last executed position and picks $S$, the $(2f+1)$-th highest value. It then requests the aggregate over the readings up to $S$, and accepts it when $f + 1$ signed replies agree on the position, the digest and the result. This needs $O(n)$ messages and no consensus round.
+
+\paragraph{5. Why This Strategy Works:}
+\begin{itemize}
+    \item \textbf{Two conflicting decisions are impossible.} Any two quorums of $2f + 1$ out of $3f + 1$ replicas share at least
+    \begin{equation}
+        2(2f + 1) - (3f + 1) = f + 1
+    \end{equation}
+    replicas, so at least one correct replica is in both. A correct replica never votes for two requests in the same position, so an equivocating primary cannot get both of its orderings accepted.
+    \item \textbf{A false result cannot be confirmed.} Among $f + 1$ matching replies, at least one comes from a correct replica. Up to $f$ colluding liars are always one vote short.
+    \item \textbf{Faulty replicas cannot block progress.} A quorum of $2f + 1$ is still available when $f$ replicas are silent. Safety holds under any network delay; liveness additionally needs delays to be bounded eventually~\citep{dwork1988partial}, which is why timeouts only trigger view changes and never decide on data.
+    \item \textbf{Forgery is pointless.} A vote counts only with the signature of a known replica, and the public keys are part of the static configuration.
+\end{itemize}
+
+\paragraph{6. Practical Validation:}
+\cref{tab:bft_validation} lists what was observed on the deployment.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Observed behavior of the BFT storage on the Incus deployment ($n = 4$, $f = 1$).}
+\label{tab:bft_validation}
+\begin{tabularx}{\textwidth}{>{\hsize=0.7\hsize}L>{\hsize=1.3\hsize}L}
+\toprule
+\textbf{Scenario} & \textbf{Observed result} \\
+\midrule
+\textbf{Forged messages} & 40 of 40 forged votes and writes were refused with \texttt{HTTP 403}. Wazuh raised rules 100210 and 100211 with the attacker's address. \\
+\textbf{Backup r4 stopped} & All writes still committed with 3 replicas. Prometheus fired \texttt{BFTReplicaDown}. After its restart, r4 caught up by state transfer. \\
+\textbf{Primary r1 stopped while the next primary r2 equivocates} & The backups left view 0 and, 5 seconds later, view 1, whose primary equivocated. r3 took over in view 2 and writes committed again. \\
+\textbf{r1 tampers} & Each reading was stored with its true value and r1 was never among the agreeing replicas. Its state digest differed from the other three, and Wazuh rule 100204 named it. \\
+\textbf{r1 restored to honest code} & At the next checkpoint r1 found that its data was corrupted, discarded it, and reached the same digest as the others. \\
+\textbf{Two replicas stopped ($> f$)} & Writes failed with \texttt{HTTP 504} and reads with \texttt{HTTP 503}: the system stopped instead of returning unconfirmed results. \texttt{BFTQuorumLost} fired. Service resumed when the replicas returned. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The run also shows that tolerance is not free of effects. During the scenarios of this fault, the background sensor had 14 readings that were not confirmed. This is the expected effect of replacing the primary and of removing the quorum on purpose, because the gateway gives up on a write after $4.5\,\text{s}$.
+
+% ==============================================================================
+\subsection{Fault 2: Static Attack Surface (Moving Target Defense)}
+\label{sec:fault2}
+
+\paragraph{1. Threat Description:}
+Most attacks begin with reconnaissance: the attacker finds an address, identifies the service behind it, and prepares an attack for it. In a static system the result of this work stays valid indefinitely, which gives the attacker an advantage of time and information over the defender~\citep{jajodia2011mtd,cho2020mtd}.
+
+\paragraph{2. System Relevance:}
+The ingestion gateway has to accept traffic from untrusted networks, so it cannot simply be hidden behind a firewall. It is also the only way in: if it is flooded, all sensors lose service, and if it is compromised, the attacker holds the sensors' HMAC key and the key that signs writes to the storage. BFT does not cover this case, because a correctly signed request from a compromised gateway is a valid request (\cref{sec:limitations}).
+
+\paragraph{3. Exploitation Mechanics:}
+The attacker tool implements the two phases. \texttt{mtd-recon} asks the registry and then scans the port range, and \texttt{mtd-stale} scans once and keeps attacking the address it found:
+\begin{lstlisting}[language=bash]
+./bin/attacker -mode mtd-recon -registry http://ssle-registry.incus:5050 \
+    -scan-hosts $POOL_IPS -scan-ports 20000-60000
+./bin/attacker -mode mtd-stale -duration 25 \
+    -scan-hosts $POOL_IPS -scan-ports 20000-60000
+\end{lstlisting}
+A third mode, \texttt{rogue-register}, attacks the mechanism itself. It tries to register a false gateway without a signature, with a forged signature, and with a different capitalization of the service kind.
+
+\paragraph{4. Tolerance Mechanism:}
+A controller moves the gateway over a pool of pre-created containers. \cref{fig:rotation} shows one rotation.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.95, transform shape,
+    bar/.style={rounded corners=2pt, thick, minimum height=0.62cm, font=\scriptsize, align=center, inner sep=0pt},
+    who/.style={font=\footnotesize, anchor=east},
+    tick/.style={black!35, dashed}
+]
+\node[who] at (-0.1, 0) {Old endpoint (p1)};
+\node[who] at (-0.1, -1) {New endpoint (p2)};
+\node[who] at (-0.1, -2) {Registry answer};
+\node[bar, draw=blue!70!black, fill=blue!15, minimum width=3.4cm, anchor=west] at (0, 0) {active};
+\node[bar, draw=blue!50!black, fill=blue!5, minimum width=3.6cm, anchor=west] at (3.4, 0) {overlap, $10\,\text{s}$};
+\node[bar, draw=orange!80!black, fill=orange!15, minimum width=1.8cm, anchor=west] at (7.0, 0) {drain, $\leq 5\,\text{s}$};
+\node[bar, draw=red!70!black, fill=red!10, minimum width=3.8cm, anchor=west] at (8.8, 0) {decoy (\texttt{410}), $300\,\text{s}$};
+\node[bar, draw=green!60!black, fill=green!10, minimum width=1.5cm, anchor=west] at (1.9, -1) {start};
+\node[bar, draw=blue!70!black, fill=blue!15, minimum width=9.2cm, anchor=west] at (3.4, -1) {active};
+\node[bar, draw=black!50, fill=gray!10, minimum width=3.4cm, anchor=west] at (0, -2) {old endpoint};
+\node[bar, draw=black!50, fill=gray!10, minimum width=9.2cm, anchor=west] at (3.4, -2) {new endpoint};
+\begin{scope}[on background layer]
+\draw[tick] (1.9, 0.6) -- (1.9, -2.5);
+\draw[tick] (3.4, 0.6) -- (3.4, -2.5);
+\end{scope}
+\node[font=\scriptsize, above] at (1.9, 0.6) {trigger};
+\node[font=\scriptsize, above] at (3.4, 0.6) {switch};
+\draw[-Latex, black!70] (0, -2.7) -- (12.6, -2.7) node[right, font=\scriptsize] {time};
+\end{tikzpicture}
+\caption{One rotation (not to scale). Sensors cache the endpoint for $8\,\text{s}$, less than the overlap, so they all move to the new endpoint while the old one still serves.}
+\label{fig:rotation}
+\end{figure}
+
+\subparagraph{Rotation procedure.} The controller picks another pool member and a random free port between 20000 and 60000, starts an instance there, and waits until it reports healthy. It then registers the new endpoint and deregisters the old one. The old instance keeps serving during the overlap, finishes the requests in progress, and stops. If the new instance does not start, the old endpoint stays in place.
+
+\subparagraph{Triggers.} Rotations are \textit{proactive}, after a random time in $[T - J, T + J]$ with $T = 60\,\text{s}$ and $J = 20\,\text{s}$ by default, or \textit{reactive}, when Prometheus or Wazuh reports an attack on the active endpoint (\cref{sec:integration}). The random component prevents the attacker from timing a scan right after a rotation.
+
+\subparagraph{Protected discovery.} The gateway has to be easy to find for sensors and hard to find for everyone else. The registry accepts gateway entries only with the controller's Ed25519 signature, with a timestamp and protection against replay. It reveals the gateway only to lookups signed with the sensors' HMAC key.
+
+\subparagraph{Legitimate clients.} Sensors cache the endpoint for $8\,\text{s}$. On a connection error, a \texttt{502}, a \texttt{503} or a \texttt{410}, they resolve it again and retry once immediately.
+
+\subparagraph{Diversification.} If every instance were identical, an exploit that works once would work after every rotation. Automated software diversity breaks this assumption~\citep{larsen2014sok}. Each pool member runs its own build of the gateway, with a random function layout, random padding and random compiler options, and the members alternate between Ubuntu 22.04 and Debian 12. Consecutive endpoints always differ in both. This targets code reuse attacks such as return-oriented programming~\citep{shacham2007geometry}, which depend on the exact addresses of code fragments.
+
+\subparagraph{Decoys.} A closed port leaves no trace of who tries to use it. After an instance stops, a minimal program takes over its address for $300\,\text{s}$, answers \texttt{410 Gone}, and logs the source of every request or connection. It contains no gateway code, so it does not extend the attack surface of the gateway.
+
+\subparagraph{Protection of the mechanism.} An attacker could trigger alerts on purpose to keep the gateway moving. Reactive rotations therefore have a $15\,\text{s}$ cooldown, alerts about an endpoint that is no longer active are ignored, decoy hits never cause a rotation, and the controller's API requires a token.
+
+\paragraph{5. Why This Strategy Works:}
+\begin{itemize}
+    \item \textbf{Knowledge expires.} An attack succeeds only if
+    \begin{equation}
+        t_{\text{find}} + t_{\text{exploit}} < t_{\text{remaining lifetime}}
+    \end{equation}
+    For a static endpoint the right side is unlimited. MTD bounds it by $T + J$ plus the overlap and drain, and a detected attack cuts it short.
+    \item \textbf{The asymmetry is reversed.} Sensors learn the new address with one cheap signed request. The attacker, who lacks the key, has to scan again after every rotation, and scanning is noisy.
+    \item \textbf{Movement and blocking reinforce each other.} \texttt{firewall-drop} removes the known source, and the rotation removes the known target. An attacker who changes address still has to find the gateway again.
+\end{itemize}
+
+\paragraph{6. Practical Validation:}
+\cref{tab:mtd_validation} lists what was observed on the deployment.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Observed behavior of the moving gateway on the Incus deployment (3 pool members).}
+\label{tab:mtd_validation}
+\begin{tabularx}{\textwidth}{>{\hsize=0.7\hsize}L>{\hsize=1.3\hsize}L}
+\toprule
+\textbf{Scenario} & \textbf{Observed result} \\
+\midrule
+\textbf{Rogue registry writes} & All 7 operations were refused with \texttt{HTTP 403}, including one with the Project 1 administrator token. The registry kept the controller's entry. \\
+\textbf{Two rotations under traffic} & They took 430 and $362\,\text{ms}$. The sensor followed the gateway: 6 readings sent, 6 accepted, none lost. \\
+\textbf{Reconnaissance} & The registry refused the attacker. A scan of 40\,001 ports on 3 hosts then found the gateway in $3.1\,\text{s}$. \\
+\textbf{Stale address} & 20 of 20 requests to a retired endpoint were answered by its decoy. Wazuh rule 100311 named the source, which was not blocked. \\
+\textbf{Attack on the current address} & 14 forged readings were rejected. Within 2 seconds the source was blocked on the agents checked, and the gateway moved (trigger \texttt{wazuh}). \\
+\textbf{Flood, 60 connections} & 12\,505 of 12\,807 requests were throttled with \texttt{HTTP 429} and none succeeded. The source was blocked and the gateway moved. \\
+\textbf{Attempts to misuse triggers} & Without a token: \texttt{HTTP 401}. Alert about a retired endpoint: ignored. Second alert within the cooldown: suppressed. \\
+\textbf{Diversification} & The three members run binaries with different hashes, on two base images. Practically no code fragment kept its address between the deployed variants. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The $3.1\,\text{s}$ scan deserves attention. On a fast local network, finding the gateway again is cheap, so the value of MTD does not come from the size of the port range alone. \cref{sec:eval_mtd} quantifies this.
+
+% ==============================================================================
+\subsection{Comparison of the Two Mechanisms}
+\cref{tab:comparison} compares the two approaches.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Comparison of the two tolerance mechanisms.}
+\label{tab:comparison}
+\begin{tabularx}{\textwidth}{>{\hsize=0.6\hsize}L>{\hsize=1.2\hsize}L>{\hsize=1.2\hsize}L}
+\toprule
+ & \textbf{BFT storage} & \textbf{MTD gateway} \\
+\midrule
+\textbf{Strategy} & Mask the fault with redundancy and voting & Make the attacker's knowledge expire \\
+\textbf{Type of guarantee} & Deterministic up to $f$ faults & Probabilistic, depends on $T$ and on the attacker's speed \\
+\textbf{Protects} & Integrity and availability of stored data & Availability and exposure of the perimeter \\
+\textbf{Cost} & $3f$ additional replicas, $O(n^2)$ messages & Spare containers, registry lookups \\
+\textbf{Fails when} & More than $f$ replicas are compromised & The attacker re-scans faster than $T$ \\
+\textbf{Failure mode} & Abrupt & Gradual \\
+\bottomrule
+\end{tabularx}
+\end{table}

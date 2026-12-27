@@ -94,6 +94,11 @@ This is the system developed for the second project of the SSLE course (Security
   - **[docs/guide5_ddos_and_hardening.md](docs/guide5_ddos_and_hardening.md)**: Guide 5 DDoS simulation and target hardening.
   - **[docs/guide5_mitm_and_cryptography.md](docs/guide5_mitm_and_cryptography.md)**: Guide 5 Route Hijacking and cryptographic integrity.
 
+- **[report](report)**: Project 2 report in LaTeX format. Compile it with `report/compile.sh`; the evaluation figures are read from `results/figures`.
+  - **[report/main.pdf](report/main.pdf)**: compiled Project 2 report.
+  - **[report/main.tex](report/main.tex)**: root LaTeX source document.
+  - **[report/sections](report/sections)**: individual LaTeX sections (Introduction, Architecture, Risk Management, Two Faults, Integration with Project 1, Evaluation, Conclusion).
+
 - **[docs/proj1_report](docs/proj1_report)**: Project 1 academic report in LaTeX format, kept for reference.
   - **[docs/proj1_report/main.pdf](docs/proj1_report/main.pdf)**: compiled Project 1 evaluation report.
   - **[docs/proj1_report/main.tex](docs/proj1_report/main.tex)**: root LaTeX source document.

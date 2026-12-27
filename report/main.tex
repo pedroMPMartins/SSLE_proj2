@@ -1,0 +1,96 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{parskip}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,multirow}
+\usepackage{float}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\usepackage{graphicx}
+% The evaluation figures are read directly from the results of scripts/run_evaluation.sh
+\graphicspath{{../results/figures/}}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{shapes,arrows.meta,positioning,calc,fit,backgrounds}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage{subcaption}
+\usepackage[numbers,sort&compress]{natbib}
+\renewcommand{\bibfont}{\small}
+\usepackage{hyperref}
+\usepackage[nameinlink,capitalize,noabbrev]{cleveref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    urlcolor=blue!80!black
+}
+
+\lstset{
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    frame=single,
+    backgroundcolor=\color{gray!10},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    keywordstyle=\color{blue!80!black}\bfseries,
+    commentstyle=\color{green!60!black}\itshape,
+    stringstyle=\color{red!70!black}
+}
+
+\title{\textbf{\Large Security in Large Scale Systems (SSLE): Project 2}\\[0.5em]
+\Large\textbf{Attack Tolerance in a Large-Scale Service-Oriented Architecture: Byzantine Fault Tolerant Storage and Moving Target Defense}}
+
+\author{\textbf{Pedro Martins} (NMec: 119916)\\
+Department of Electronics, Telecommunications and Informatics (DETI)\\
+University of Aveiro, Portugal\\[0.3em]
+\small\textbf{Project Repository:} \url{https://github.com/pedroMPMartins/SSLE_proj2}}
+
+\date{\textbf{December 2026}}
+
+% Tables: some air between rows. Floats: allow full pages, avoid half-empty ones
+\renewcommand{\arraystretch}{1.15}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Detection and prevention reduce the number of successful attacks, but they do not decide what happens when an attack succeeds. This paper extends the telemetry Service-Oriented Architecture (SOA) of Project 1 with two attack tolerance mechanisms, so that it keeps working correctly while part of it is under attack or already compromised. The first is \textbf{Byzantine Fault Tolerance (BFT)}: the single storage node is replaced by $n = 3f + 1$ replicas that order every write with a simplified PBFT protocol, and consumers accept a result only when $f + 1$ replicas agree on it. The second is \textbf{Moving Target Defense (MTD)}: the internet-facing ingestion gateway moves to another container, port, base image and binary, both at random times and when Prometheus or Wazuh detects an attack, while legitimate sensors follow it through signed discovery. With one Byzantine replica out of four, all 300 writes and 30 reads of every fault scenario were correct; with two, the guarantee fails as the theory predicts. Under MTD, an attacker who scans once reaches the gateway with $14.5\%$ of its requests at a rotation period of $10\,\text{s}$, against $100\%$ for a static endpoint, and no legitimate reading was lost because of a rotation. I also measure the price: $2n(n-1)$ messages per write, about 200 writes per second at $n = 4$ and 38 at $n = 10$, and little protection against an attacker who re-scans faster than the gateway moves. Both mechanisms are integrated with the monitoring, SIEM and fault management of Project 1, and were validated on an Incus deployment with 119 automated checks.
+\end{abstract}
+
+\vspace{1em}
+\noindent\textbf{Keywords:} Attack Tolerance, Byzantine Fault Tolerance, PBFT, State Machine Replication, Moving Target Defense, Software Diversity, Service-Oriented Architecture, Prometheus, Wazuh SIEM, FCAPS.
+
+\newpage
+{
+  \hypersetup{linkcolor=black}
+  \tableofcontents
+}
+\newpage
+
+\input{sections/01_introduction}
+\input{sections/02_architecture}
+\input{sections/03_risk_management}
+\input{sections/04_two_faults}
+\input{sections/05_integration}
+\input{sections/06_evaluation}
+\input{sections/07_conclusion}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

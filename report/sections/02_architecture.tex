@@ -1,0 +1,120 @@
+\section{Service Architecture Used}
+\label{sec:architecture}
+
+The system collects temperature telemetry from field sensors, stores it, and answers statistical queries about it. \cref{fig:architecture} shows the architecture. The functional pipeline is the one of Project 1 (sensor, gateway, storage, analytics, with a registry for discovery), but the storage is now a replica set, and the gateway is now a pool in which only one member is active at a time.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+    scale=0.80, transform shape,
+    service/.style={rectangle, draw=blue!70!black, fill=blue!8, rounded corners=4pt, thick, minimum width=3.4cm, minimum height=1.2cm, align=center, font=\footnotesize\bfseries},
+    edge_node/.style={rectangle, draw=purple!70!black, fill=purple!8, rounded corners=4pt, thick, minimum width=3.4cm, minimum height=1.2cm, align=center, font=\footnotesize\bfseries},
+    member/.style={rectangle, draw=blue!50!black, fill=white, rounded corners=3pt, thick, minimum width=1.45cm, minimum height=0.95cm, align=center, font=\scriptsize},
+    replica/.style={cylinder, shape border rotate=90, draw=orange!80!black, fill=orange!12, aspect=0.25, thick, minimum width=1.35cm, minimum height=1.15cm, align=center, font=\footnotesize\bfseries},
+    control/.style={rectangle, draw=teal!70!black, fill=teal!10, rounded corners=4pt, thick, minimum width=3.4cm, minimum height=1.2cm, align=center, font=\footnotesize\bfseries},
+    security/.style={rectangle, draw=red!70!black, fill=red!8, rounded corners=4pt, thick, minimum width=4.4cm, minimum height=1.2cm, align=center, font=\footnotesize\bfseries},
+    monitor/.style={rectangle, draw=green!60!black, fill=green!8, rounded corners=4pt, thick, minimum width=4.4cm, minimum height=1.2cm, align=center, font=\footnotesize\bfseries},
+    edge/.style={-Latex, thick, draw=black!80},
+    regedge/.style={-Latex, dashed, thick, draw=blue!70!black},
+    ctledge/.style={-Latex, thick, draw=teal!70!black},
+    secedge/.style={-Latex, dashed, thick, draw=red!70!black},
+    monedge/.style={-Latex, dotted, very thick, draw=green!50!black},
+    lbl/.style={font=\scriptsize, align=center}
+]
+% Row 1: sensors and registry
+\node[edge_node] (sensor) at (0, 8.4) {Edge Sensors (\texttt{:5000})\\{\scriptsize\normalfont HMAC signing}};
+\node[service, minimum width=4.4cm] (registry) at (8.2, 8.4) {Service Registry (\texttt{:5050})\\{\scriptsize\normalfont signed writes, concealed gateway}};
+
+% Row 2: pool and controller
+\node[member, fill=blue!18, font=\scriptsize\bfseries] (p1) at (-1.7, 4.9) {p1\\active};
+\node[member] (p2) at (0, 4.9) {p2\\decoy};
+\node[member] (p3) at (1.7, 4.9) {p3\\idle};
+\node[lbl, font=\footnotesize\bfseries] (poollbl) at (0, 5.8) {Ingestion pool};
+\node[control, minimum width=4.4cm] (ctl) at (8.2, 4.9) {MTD Controller (\texttt{:7070})\\{\scriptsize\normalfont timer, triggers, rotation}};
+\node[service] (analytics) at (12.75, 0.55) {Analytics (\texttt{:5003})\\{\scriptsize\normalfont snapshot reads}};
+
+% Row 3: replicas
+\node[replica] (r1) at (-2.4, 0.95) {r1};
+\node[replica] (r2) at (-0.8, 0.95) {r2};
+\node[replica] (r3) at (0.8, 0.95) {r3};
+\node[replica] (r4) at (2.4, 0.95) {r4};
+\node[lbl, font=\footnotesize\bfseries] (bftlbl) at (0, -0.15) {BFT storage (\texttt{:5002}), $n = 4$, $f = 1$};
+
+\begin{scope}[on background layer]
+\node[draw=blue!50!black, dashed, fill=blue!3, rounded corners=6pt, fit=(p1)(p2)(p3)(poollbl), inner sep=6pt] (pool) {};
+\node[draw=orange!80!black, dashed, fill=orange!3, rounded corners=6pt, fit=(r1)(r4)(bftlbl), inner sep=6pt] (bft) {};
+\end{scope}
+
+% Row 4: monitoring
+\node[security] (wazuh) at (0, -3.2) {Wazuh SIEM\\{\scriptsize\normalfont agents on every core container}};
+\node[monitor] (prom) at (8.2, -3.2) {Prometheus and Alertmanager\\{\scriptsize\normalfont metrics, alerts, webhook}};
+
+% Data path
+\draw[edge] (sensor) -- node[lbl, left=3pt] {\texttt{POST /ingest}\\(HMAC)} (pool);
+\draw[edge] (pool) -- node[lbl, left=3pt] {signed request\\to all replicas} (bft);
+\draw[edge] (bft.east) -- node[lbl, below, pos=0.30] {$f+1$ matching\\snapshot replies} (analytics.west |- bft.east);
+% Discovery and control
+\draw[regedge] (sensor) -- node[lbl, above] {signed lookup} (registry);
+\draw[ctledge] (ctl) -- node[lbl, right=3pt] {signed register\\and deregister} (registry);
+\draw[ctledge] (ctl) -- node[lbl, above] {start, stop,\\place decoy} (pool);
+% Monitoring
+\draw[secedge] (bft) -- node[lbl, left=3pt] {access and\\event logs} (wazuh);
+\draw[secedge] (wazuh.north east) -- node[lbl, sloped, above, pos=0.80] {\texttt{mtd-rotate}} (ctl.south west);
+\draw[monedge] (prom) -- node[lbl, right=3pt, pos=0.22] {alert webhook} (ctl);
+\draw[secedge] (wazuh.west) -- ++(-1.6,0) |- node[lbl, left=2pt, pos=0.25] {\texttt{firewall-}\\\texttt{drop}} (pool.west);
+\end{tikzpicture}
+\caption{Architecture of Project 2. The storage is a BFT replica set, the gateway moves over a pool under the MTD controller, and the Project 1 monitoring pipeline drives the reactive rotations. The \texttt{firewall-drop} response reaches every agent; only the gateway pool is drawn. The two Prometheus exporters are omitted.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Microservice Functional Decoupling}
+\cref{tab:services} lists the components, their function, and what changed since Project 1. On the deployment, each service runs in its own Incus container, except the MTD controller, which runs on the host because it needs the Incus command line.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Components of the architecture and changes since Project 1.}
+\label{tab:services}
+\begin{tabularx}{\textwidth}{>{\hsize=0.62\hsize}L>{\hsize=1.14\hsize}L>{\hsize=1.24\hsize}L}
+\toprule
+\textbf{Component} & \textbf{Function} & \textbf{Change in Project 2} \\
+\midrule
+\textbf{Edge sensors} & Emit periodic readings signed with HMAC-SHA256 & Resolve the gateway with signed lookups, cache it for $8\,\text{s}$, and resolve again when it moves \\
+\textbf{Service Registry} & Discovery and incident localization by hierarchical name & Ed25519 signatures on writes of protected services; the gateway is only revealed to signed lookups \\
+\textbf{Ingestion gateway} & Verifies readings and forwards them to storage & Pool of 3 containers, 1 active; acts as a BFT client; shuts down gracefully \\
+\textbf{MTD controller} & New & Starts, registers, retires and replaces gateway instances \\
+\textbf{MTD decoy} & New & Holds a retired endpoint, answers \texttt{410 Gone} and logs every hit \\
+\textbf{Storage} & Persists readings & 4 PBFT replicas, each with its own database, instead of one shared SQLite file \\
+\textbf{Analytics} & Computes the mean temperature & Reads verified snapshots from the replicas; no longer opens a database file \\
+\textbf{Exporters, Prometheus} & Metrics and alerts & Scrape replicas, controller and the moving gateway; Alertmanager added \\
+\textbf{Wazuh} & SIEM and active responses & Rules for BFT and MTD events; new \texttt{mtd-rotate} response \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Path of a Reading}
+\label{sec:path}
+A reading crosses both mechanisms on its way to a consumer:
+\begin{enumerate}
+    \item The sensor asks the registry for the current gateway with a signed lookup and sends the reading, signed with HMAC-SHA256 over the timestamp and the body.
+    \item The active gateway applies the Project 1 defenses: token bucket ($15\,\text{req/s}$ per source with a burst of 45), $1\,\text{MB}$ body limit, Shellshock filter, HMAC and $10\,\text{s}$ replay window, device blocklist and plausible value range.
+    \item The gateway wraps the reading in a request signed with its own Ed25519 key and sends it to all replicas. The replicas agree on its position in the log, execute it, and reply. The gateway confirms the write to the sensor once $f + 1$ replies match.
+    \item Analytics asks the replicas for an aggregate at a common log position, and answers only when $f + 1$ replies match.
+\end{enumerate}
+
+\subsection{Identification and Incident Localization}
+\label{sec:fqsn}
+The naming scheme of Project 1 is kept. Every element has a Fully Qualified Service Name (FQSN) that encodes its location and its responsibility:
+\begin{equation}
+    \text{FQSN} = \langle\text{region}\rangle.\langle\text{zone}\rangle.\langle\text{physical\_host}\rangle.\langle\text{logical\_env}\rangle.\langle\text{instance\_id}\rangle.\langle\text{kind}\rangle
+\end{equation}
+Project 2 applies it to elements that are replicated or that move:
+\begin{lstlisting}[language=bash]
+pt-aveiro.lab-ssle.vm-node-1.incus:ssle-storage-r1.r1.storage-replica
+pt-aveiro.lab-ssle.vm-node-1.incus:ssle-ingestion-p2.ingestion-1ca4a028.ingestion
+\end{lstlisting}
+\begin{itemize}
+    \item \textbf{Replicas} use their replica ID as the instance ID. Every BFT event names the FQSN of the replica involved, so an alert such as ``replica r1 returned a divergent reply'' leads directly to a container through \texttt{GET /services/locate/r1}.
+    \item \textbf{Gateway instances} get a new instance ID and logical environment at every rotation. The name always tells where the gateway runs \textit{now}, and the rotation log keeps the old and new names, so a past incident can still be attributed to the container that was active at the time.
+\end{itemize}
+The registry is used for discovery and localization only. The membership of the replica set, with the public key of each replica, is a static configuration that is never read from the registry, so a compromised registry cannot add a replica to the consensus.

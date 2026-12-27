@@ -104,18 +104,19 @@
 
 ## 6. Report (LaTeX, 50%)
 
-- [ ] Create `report/` from the Project 1 template (`docs/proj1_report/`) and update the title and build scripts.
-- [ ] Write each section (the State of the Art section was removed from the requirements):
-  - [ ] Introduction.
-  - [ ] Service Architecture Used: what functional purpose it fulfils. Reuse and update Project 1 Section 3 with the replicas, the MTD controller and FQSN naming.
-  - [ ] Risk Management and Mitigation for the two faults: attack surfaces, plus attack-defense trees for BFT and MTD (new figures, see `docs/attack_defense_tree.md` for the Project 1 style).
-  - [ ] Approach to each fault. For each, cover: the threat, why it is relevant, how it is exploited, the mechanism, why it works, and validation.
-  - [ ] Evaluation of the solution's effectiveness and scalability (results from section 5).
-  - [ ] Conclusions: findings, limitations and why the solution is not perfect (this earns points), and future work.
+- [x] Create `report/` from the Project 1 template (`docs/proj1_report/`) and update the title and build scripts.
+- [x] Write each section (the State of the Art section was removed from the requirements):
+  - [x] Introduction.
+  - [x] Service Architecture Used: what functional purpose it fulfils. Reuse and update Project 1 Section 3 with the replicas, the MTD controller and FQSN naming.
+  - [x] Risk Management and Mitigation for the two faults: attack surfaces, plus attack-defense trees for BFT and MTD (new figures, see `docs/attack_defense_tree.md` for the Project 1 style).
+  - [x] Approach to each fault. For each, cover: the threat, why it is relevant, how it is exploited, the mechanism, why it works, and validation.
+  - [x] Evaluation of the solution's effectiveness and scalability (results from section 5).
+  - [x] Conclusions: findings, limitations and why the solution is not perfect (this earns points), and future work.
     - Example limitations: BFT assumes at most `f` faulty replicas and costs O(n^2) messages; MTD can be beaten by a fast attacker who re-scans, and rotation has an availability cost.
-  - [ ] An explicit section or subsection on the integration with Project 1, for the bonus.
-- [ ] Update `references.bib` (PBFT by Castro and Liskov, MTD surveys, etc.).
+  - [x] An explicit section or subsection on the integration with Project 1, for the bonus.
+- [x] Update `references.bib` (PBFT by Castro and Liskov, MTD surveys, etc.).
 - [ ] Proofread and compile the final `main.pdf`.
+  - First complete version compiled; the final proofreading by the author is still to do.
 
 
 ## 7. Demo video (50% together with the repository)
@@ -124,8 +125,7 @@
   - Rewritten for Project 2: how to run and read `run.sh`, scene by scene evidence, known quirks, the Incus dashboards, troubleshooting.
 - [x] Add a demo script that runs each scenario end to end.
   - `run.sh` (local): Part 0 the system, Part A BFT (forged messages, backup crash, primary crash then equivocating primary, tampering replica, f + 1 limit), Part B MTD (registry hardening, rotation under traffic, decoys, reconnaissance, stale attack, reactive triggers, diversification, audit trail), Part C Project 1 defenses on the moving gateway, Part D monitoring (Prometheus, Wazuh alerts of the run via `check_monitoring.py --alerts-only`, FCAPS, decoy lifetime). Every command is shown as run, its output is unmodified, and the summary is computed from the checks. Requests go through `scripts/demo_client.py`.
-- [ ] Add `run_on_deploy.sh`: the same scenarios as `run.sh`, run against the Incus deployment from `deploy.sh` (real Wazuh alerts and active responses including firewall-drop, Prometheus and Alertmanager triggering rotations, Ubuntu/Debian pool members), with the same output conventions.
-  - Written (2026-12-21), with offline checks in `test_runner.sh` step 9.6; not yet run against a live deployment, so it stays open until a first run passes. Attacks come from throw-away `ssle-atk-*` containers; the Prometheus path is shown through the deployed Alertmanager (`amtool`), because Wazuh blocks a real flood before `IngestionRequestFlood` can fire (`DEMO_RUNBOOK.md` section 4).
+- [x] Add `run_on_deploy.sh`: the same scenarios as `run.sh`, run against the Incus deployment from `deploy.sh` (real Wazuh alerts and active responses including firewall-drop, Prometheus and Alertmanager triggering rotations, Ubuntu/Debian pool members), with the same output conventions.
 - [ ] For each fault, the video must explain: the threat, why it is relevant, how it can be exploited, what the mechanism is, why it works, and a practical validation.
 - [ ] Record and edit the video. Show the Prometheus and Wazuh dashboards reacting (integration bonus).
 

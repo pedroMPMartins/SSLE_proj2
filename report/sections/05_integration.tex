@@ -1,0 +1,62 @@
+\section{Integration with Project 1}
+\label{sec:integration}
+
+Project 2 is an extension of the Project 1 system and not a separate prototype. The integration works in both directions: the detection pipeline of Project 1 drives the tolerance mechanisms, and the tolerance mechanisms report what they see back to it.
+
+\subsection{Detection Drives Tolerance}
+In Project 1, an alert ended in blocking an IP address. The same alerts now also move the target. Two independent paths lead to the controller:
+\begin{itemize}
+    \item \textbf{Wazuh:} a new active response, \texttt{mtd-rotate}, runs on the manager for the same rules that trigger \texttt{firewall-drop}: 100100 (Shellshock), 100101 (blacklisted IP), 100102 and 100106 (flood), 100104 (tampering), and 100108 (oversized bodies).
+    \item \textbf{Prometheus:} the alert \texttt{IngestionRequestFlood} reaches the controller through Alertmanager and a webhook. Prometheus finds the moving gateway through a service discovery endpoint offered by the controller.
+\end{itemize}
+Both paths were exercised on the deployment. During a real flood, Wazuh reacted first, because the Prometheus alert requires $10\,\text{s}$ of sustained traffic. I therefore validated the Prometheus path by giving an \texttt{IngestionRequestFlood} alert to the deployed Alertmanager, which delivered it to the controller and caused a rotation (trigger \texttt{prometheus}).
+
+\subsection{Tolerance Feeds Detection}
+A mechanism that masks faults can also hide them. A system that silently tolerates one compromised replica has no margin left for a second one, so every tolerated fault must be visible. \cref{tab:integration} summarizes the added monitoring.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Monitoring added for the two mechanisms.}
+\label{tab:integration}
+\begin{tabularx}{\textwidth}{>{\hsize=0.5\hsize}L>{\hsize=1.25\hsize}L>{\hsize=1.25\hsize}L}
+\toprule
+ & \textbf{BFT storage} & \textbf{MTD gateway} \\
+\midrule
+\textbf{Metrics} & View, executed position, view changes, rejected messages by reason, state repairs, messages by type & Rotations by trigger, rotation time, failures, endpoint age, suppressed triggers, active decoys \\
+\textbf{Prometheus alerts} & 10 alerts, e.g.\ replica down, quorum lost, lagging replica, forged messages, view change storm & 7 alerts, e.g.\ controller down, endpoint not rotated, slow rotation, rotation storm \\
+\textbf{Wazuh rules} & 100200 to 100214, e.g.\ equivocating primary (level 13), faulty replica, forged message & 100300 to 100313 for rotations, triggers and decoys; 100109 to 100111 for the registry \\
+\textbf{Response} & Alert only & Alert only \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The new rules are \textbf{alert only} by design. BFT already tolerates the faulty replica, and blocking the address of a wrongly accused replica could cost the quorum. In the same way, rotating or blocking on a decoy hit would let anyone who knows an old address cause rotations, or would block a sensor that is slow to resolve the new address.
+
+\subsection{Extended FCAPS Correlation}
+The 5-stage correlation engine of Project 1 (detect, isolate, correlate, mitigate, post-mortem) now also reads the replica metrics, the BFT and MTD event logs and the decoy logs. \cref{tab:incidents} shows some of the 12 incidents that it reported for the validation run.
+
+\begin{table}[!htb]
+\centering
+\small
+\caption{Selected incidents correlated by the FCAPS engine during the validation run.}
+\label{tab:incidents}
+\begin{tabularx}{\textwidth}{>{\hsize=1.05\hsize}L>{\hsize=0.95\hsize}L}
+\toprule
+\textbf{Incident and evidence} & \textbf{Action reported} \\
+\midrule
+\texttt{BFT\_BYZANTINE\_REPLICA}: r1, 39 events, located in container \texttt{ssle-storage-r1} & Automatic: outvoted, state repaired. Recommended: reinstall the replica. \\
+\texttt{BFT\_PRIMARY\_FAILURE}: 24 view change events & Automatic: view change. \\
+\texttt{MTD\_REACTIVE\_ROTATION}: 5 attacks on the active gateway & Completed: gateway moved. \\
+\texttt{MTD\_STALE\_TARGET\_ATTACK}: 235 alerts about retired endpoints & Automatic: triggers ignored. \\
+\texttt{MTD\_STALE\_RECONNAISSANCE}: 2 sources, up to $270\,\text{s}$ after the retirement & Automatic: answered by decoys. Recommended: investigate the sources. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The correlation adds information that no single source has. For the last incident, the engine joins the decoy hits of an address with its earlier requests to the gateway and its refused registry lookups, and so reconstructs the path from reconnaissance to attack. Isolation relies on the FQSN: the engine resolved the accused replicas and the current gateway to their containers through the registry.
+
+\subsection{Project 1 Defenses on the Moving Gateway}
+Every new instance starts with the full Project 1 configuration, and every pool member runs a Wazuh agent. On a gateway that had already rotated many times, the deployment run confirmed each defense: altered, replayed and unsigned readings were rejected with \texttt{HTTP 401}, Shellshock probes and blocked devices with \texttt{403}, implausible values with \texttt{422}, and a $2\,\text{MB}$ body with \texttt{400}. The tampering and Shellshock attackers were blocked with \texttt{firewall-drop}. At the end of the run no address of the deployment itself was blocked.
+
+Two weaknesses of Project 1 were closed on the way. Registration in the registry was open to anyone, and is now signed for the gateway and the replicas. The single storage node was a single point of failure and of trust, and is now replicated.
