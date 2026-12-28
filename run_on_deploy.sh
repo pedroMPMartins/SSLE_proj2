@@ -413,15 +413,27 @@ mtd_events_since() {
     awk -v t="ts=${RUN_START}" '$2 >= t' "$MTD_EVENT_LOG_PATH" 2>/dev/null | grep -E -- "$1"
 }
 
+# A shown command: every alert line of this run. Wazuh starts a new alerts.json at midnight: the
+# old day stays in its dated file (WAZUH_DAY_LOG, the same file as alerts.json until then) and is
+# compressed soon after. A run that crosses midnight reads the rest of the old day, then the new.
+wazuh_alerts_cmd() {
+    local from="tail -n +$((WAZUH_MARK + 1))"
+    if [ -z "$WAZUH_DAY_LOG" ] || incus exec "$WAZUH_CT" -- test "$WAZUH_ALERTS" -ef "$WAZUH_DAY_LOG" < /dev/null 2>/dev/null; then
+        echo "incus exec ${WAZUH_CT} -- ${from} ${WAZUH_ALERTS}"
+    else
+        echo "incus exec ${WAZUH_CT} -- sh -c '{ cat ${WAZUH_DAY_LOG} 2>/dev/null || zcat ${WAZUH_DAY_LOG}.gz; } | ${from}; cat ${WAZUH_ALERTS}'"
+    fi
+}
+
 # wazuh_has <jq condition>: an alert of this run matches the condition
 wazuh_has() {
-    incus exec "$WAZUH_CT" -- tail -n "+$((WAZUH_MARK + 1))" "$WAZUH_ALERTS" 2>/dev/null | \
+    eval "$(wazuh_alerts_cmd)" 2>/dev/null < /dev/null | \
         jq -R -n -e "[inputs | fromjson? | select($1)] | length > 0" > /dev/null 2>&1
 }
 
 # A shown command: the alerts of this run in one row each (rule, level, agent, source, text)
 wazuh_rows_cmd() {
-    echo "incus exec ${WAZUH_CT} -- tail -n +$((WAZUH_MARK + 1)) ${WAZUH_ALERTS} | jq -R -r 'fromjson? | select($1) | [.rule.id, .rule.level, .agent.name, (.data.srcip // \"-\"), .rule.description[0:100]] | @tsv' | tail -n ${2:-4}"
+    echo "$(wazuh_alerts_cmd) | jq -R -r 'fromjson? | select($1) | [.rule.id, .rule.level, .agent.name, (.data.srcip // \"-\"), .rule.description[0:100]] | @tsv' | tail -n ${2:-4}"
 }
 
 # The shown commands for the replica set, the gateway and the sensor
@@ -564,6 +576,8 @@ RUN_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 RUN_START_EPOCH=$(date +%s)
 WAZUH_MARK=$(incus exec "$WAZUH_CT" -- sh -c "wc -l < ${WAZUH_ALERTS}" 2>/dev/null | tr -dc '0-9')
 WAZUH_MARK=${WAZUH_MARK:-0}
+# Today's dated alerts file, found as the hard link of alerts.json (see wazuh_alerts_cmd)
+WAZUH_DAY_LOG=$(incus exec "$WAZUH_CT" -- find "$(dirname "$WAZUH_ALERTS")" -samefile "$WAZUH_ALERTS" -name 'ossec-alerts-*.json' 2>/dev/null | head -n 1)
 WAZUH_AR_MARK=$(incus exec "$WAZUH_CT" -- sh -c "wc -l < ${WAZUH_AR_LOG}" 2>/dev/null | tr -dc '0-9')
 WAZUH_AR_MARK=${WAZUH_AR_MARK:-0}
 
@@ -1210,7 +1224,7 @@ say "Every alert the Wazuh manager raised since the demo started, one row per ru
 say "last description). Decoy hits (1003xx) and BFT alerts (1002xx) only report; firewall-drop"
 say "and mtd-rotate are bound to the Project 1 attack rules."
 pause
-run_cmd "incus exec ${WAZUH_CT} -- tail -n +$((WAZUH_MARK + 1)) ${WAZUH_ALERTS} | jq -R -n -r '[inputs | fromjson? | select(.rule.id | test(\"^100[1-3][0-9]{2}\$\"))] | group_by(.rule.id)[] | [.[0].rule.id, .[0].rule.level, length, .[-1].rule.description[0:90]] | @tsv'" 60
+run_cmd "$(wazuh_alerts_cmd) | jq -R -n -r '[inputs | fromjson? | select(.rule.id | test(\"^100[1-3][0-9]{2}\$\"))] | group_by(.rule.id)[] | [.[0].rule.id, .[0].rule.level, length, .[-1].rule.description[0:90]] | @tsv'" 60
 rules_fired() {
     local spec alt ok
     for spec in "$@"; do

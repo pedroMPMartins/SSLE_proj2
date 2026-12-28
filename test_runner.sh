@@ -2232,6 +2232,37 @@ if [ "$SETTLED_RESULTS" != "wait wait wait ready ready" ]; then
     log_error "The gateway wait of scenes B.4 to B.6 is wrong: ${SETTLED_RESULTS}"
     DEPLOY_DEMO_OK=false
 fi
+# The Wazuh alerts of a run that crosses midnight: Wazuh replaces alerts.json and compresses the
+# old day. The stub 'incus' runs the container's commands here, on files laid out like Wazuh's.
+WAZUH_RESULTS=$(
+    for f in wazuh_alerts_cmd wazuh_has wazuh_rows_cmd; do
+        eval "$(sed -n "/^${f}() {/,/^}/p" run_on_deploy.sh)"
+    done
+    incus() { shift 3; "$@"; }
+    alert() { echo "{\"rule\":{\"id\":\"$1\",\"level\":3,\"description\":\"d\"},\"agent\":{\"name\":\"a\"}}"; }
+    seen() { eval "$(wazuh_rows_cmd true 9)" | cut -f1 | tr '\n' ','; wazuh_has '.rule.id == "2"' && printf 'has2 ' || printf 'no2 '; }
+    WAZUH_CT=stub
+    WAZUH_ALERTS="${TEST_TMP_DIR}/wazuh_alerts/alerts.json"
+    rm -rf "${TEST_TMP_DIR}/wazuh_alerts"
+    mkdir -p "${TEST_TMP_DIR}/wazuh_alerts/2026/Dec"
+    DAY="${TEST_TMP_DIR}/wazuh_alerts/2026/Dec/ossec-alerts-27.json"
+    { alert 0; alert 0; } > "$DAY"      # before the run
+    ln "$DAY" "$WAZUH_ALERTS"
+    WAZUH_MARK=2
+    eval "$(grep '^WAZUH_DAY_LOG=' run_on_deploy.sh)"
+    alert 1 >> "$WAZUH_ALERTS"
+    seen                                # same day
+    rm "$WAZUH_ALERTS"
+    alert 2 > "${DAY/27/28}"
+    ln "${DAY/27/28}" "$WAZUH_ALERTS"
+    seen                                # after midnight
+    gzip "$DAY"
+    seen                                # old day compressed
+)
+if [ "$WAZUH_RESULTS" != "1,no2 1,2,has2 1,2,has2 " ]; then
+    log_error "The Wazuh alerts of a run that crosses midnight are not all read: '${WAZUH_RESULTS}'"
+    DEPLOY_DEMO_OK=false
+fi
 # Scene B.5 reads the attacked endpoint from the attacker's own log
 echo '2026/12/27 23:06:44 [Stale] Attacking http://10.0.0.1:4000 for 25s (concurrency 2, delay 50 ms, rescan every 0s)' > "${TEST_TMP_DIR}/stale_attack.log"
 CHOSEN_RESULT=$(eval "$(sed -n '/^attacked_hostport() {/,/^}/p' run_on_deploy.sh)"; attacked_hostport "${TEST_TMP_DIR}/stale_attack.log")
@@ -2258,7 +2289,7 @@ if [ "$WAIT_RESULTS" != "wait wait ready wait wait ready wait wait ready" ]; the
     DEPLOY_DEMO_OK=false
 fi
 if [ "$DEPLOY_DEMO_OK" = true ]; then
-    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, it refuses to start without Incus (exit 1), and scenes B.4 to B.6, D.1 and D.4 wait for the right state."
+    log_success "run_on_deploy.sh: valid syntax, --help prints its usage, it refuses to start without Incus (exit 1), and scenes B.4 to B.6, D.1 and D.4 wait for the right state, and the Wazuh alerts are read across midnight."
 else
     OVERALL_SUCCESS=false
     FAILED_STEPS+=("Demo Script for the Incus Deployment (run_on_deploy.sh)")
